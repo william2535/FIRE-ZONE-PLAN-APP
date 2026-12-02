@@ -1,0 +1,29 @@
+name: Capture actual Zone Sketch CCTV & scale demo
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/real-cctv-demo-screenshot.yml'
+      - 'tests/real-cctv-demo-screenshot.cjs'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  screenshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install browser
+        run: |
+          npm install --no-save --package-lock=false playwright@1.62.1
+          npx playwright install --with-deps chromium
+      - name: Render actual Zone Sketch app with example CCTV drawing
+        run: node tests/real-cctv-demo-screenshot.cjs
+      - name: Upload authentic screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: real-zone-sketch-2026-cctv-demo
+          path: test-results/zone-sketch-real-cctv-*.png
+          if-no-files-found: warn
