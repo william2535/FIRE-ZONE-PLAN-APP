@@ -33,7 +33,7 @@ const server=http.createServer((req,res)=>{try{const file=decodeURIComponent((re
  assert.equal(await page.locator('#propFovMetricWrap').isVisible(),true,'Calibrated CCTV must show metric reach');
  assert.equal(await page.locator('#propFovPercentWrap').isVisible(),false);
  assert.equal(Number(await page.locator('#propFovReachMetres').inputValue()),4);
- await page.locator('#propFovAngleMode').selectOption('lens');await page.locator('#propFovSensor').fill('5.6');await page.locator('#propFovFocal').fill('2.8');
+ await page.locator('#propFovOptics summary').click();await page.locator('#propFovAngleMode').selectOption('lens');await page.locator('#propFovSensor').fill('5.6');await page.locator('#propFovFocal').fill('2.8');
  assert.equal(await page.locator('#propFovAngleValue').innerText(),'90°');
  await page.locator('#propFovReachMetres').fill('6');await page.locator('#propSave').click();
  state=await read();assert.equal(state.symbols.find(x=>x.id==='cam1').coverage.reachM,6);assert.equal(state.symbols.find(x=>x.id==='cam1').coverage.lensMode,'lens');
