@@ -414,6 +414,59 @@ const server=http.createServer((req,res)=>{
   await b('Check a target on the plan').waitFor({state:'visible'});
   await page.locator('#zsPackDrawBar').waitFor({state:'hidden'});
   const dims=await pack.evaluate(e=>[e.scrollWidth,e.clientWidth]);assert(dims[0]<=dims[1]+1,JSON.stringify(dims));
+  await closePack.click();
+  await page.setViewportSize({width:390,height:844});
+  // Architecture features use one floor model across every discipline and both drawing views.
+  const floorWindow=()=>page.evaluate(()=>packProbe.get().windows);
+  const surveyWindow=page.getByRole('button',{name:'Add window',exact:true});
+  const wall={id:'window-wall',kind:'wall',points:[{x:.15,y:.36},{x:.85,y:.36}]};
+  for(const system of ['fire','security','cctv','access']){
+   await page.evaluate(async ({system,wall})=>{
+    await packProbe.start(system);packProbe.setSurveyMode(true);
+    packProbe.change(s=>{s.walls=[wall];s.locks.building=system==='fire'});
+   },{system,wall});
+   await canvasMenu.click();await surveyWindow.click();
+   await tap({x:.5,y:.38});
+   if(system==='fire'){
+    assert.equal((await floorWindow()).length,0);
+    await page.evaluate(()=>packProbe.change(s=>s.locks.building=false));
+    await tap({x:.5,y:.38});
+   }
+   const windows=await floorWindow();
+   assert.equal(windows.length,1,system);
+   const w=windows[0];
+   assert(Math.abs((w.b.x-w.a.x)*24-1.2)<.002,system);
+   assert.equal(w.a.y,.36);assert.equal(w.b.y,.36);
+   assert.equal((await page.evaluate(()=>packProbe.get().walls)).length,2);
+   await tap({x:.5,y:.10});assert.equal((await floorWindow()).length,1);
+   await page.locator('#surveyUndo').click();assert.equal((await floorWindow()).length,0);
+   assert.deepEqual(await page.evaluate(()=>packProbe.get().walls.map(w=>w.points)),[wall.points]);
+   await page.locator('#surveyRedo').click();assert.deepEqual(await floorWindow(),windows);
+  }
+  await page.setViewportSize({width:1100,height:800});
+  await page.evaluate(()=>{
+   packProbe.setSurveyMode(false);
+   packProbe.change(s=>{s.windows=[];s.scaleCalibration=null;s.walls=[{id:'diagonal',kind:'wall',points:[{x:.15,y:.25},{x:.85,y:.65}]}]});
+  });
+  const objects=page.locator('#objectMenuBtn');
+  const chooseObject=async name=>{await objects.click();await page.locator('#objectMenu').getByRole('button',{name,exact:true}).click()};
+  const drag=async(a,b)=>{
+   const [A,B]=await page.evaluate(([a,b])=>[packProbe.screen(a),packProbe.screen(b)],[a,b]);
+   const rect=await page.locator('#canvas').boundingBox();
+   await page.mouse.move(rect.x+A.x,rect.y+A.y);await page.mouse.down();
+   await page.mouse.move(rect.x+B.x,rect.y+B.y,{steps:5});await page.mouse.up();
+  };
+  await chooseObject('Window');
+  await drag({x:.29,y:.37},{x:.60,y:.55});
+  const [diagonal]=await floorWindow();
+  assert(diagonal);
+  for(const p of [diagonal.a,diagonal.b])assert(Math.abs(p.y-(.25+(p.x-.15)*.4/.7))<1e-8);
+  // Restore the diagonal, then verify the adjacent Door tool still cuts an opening.
+  await page.locator('#undo').click();
+  await chooseObject('Door');
+  await drag({x:.29,y:.37},{x:.60,y:.55});
+  assert.equal((await page.evaluate(()=>packProbe.get().doors)).length,1);
+  assert.equal((await floorWindow()).length,0);
   assert.deepEqual(errors,[]);
   console.log('PASS Project Pack: mobile/desktop UI, spec and quote PDFs, frozen quote and design, coverage markers/exports, as-fit, Jobs envelope, offline feedback and reload');
  }finally{await browser.close();server.close()}
