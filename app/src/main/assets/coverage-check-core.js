@@ -56,14 +56,30 @@
     const ny=Math.max(1,Math.min(maxAxis,Math.ceil(a.height*s.h/step)));
     return {nx,ny,dx:a.width/nx,dy:a.height/ny};
   }
+  // An optional drawing mask, expressed as two angles relative to aim and
+  // fractions of nominal reach. It never changes the optical lens settings.
+  function coverageCorners(d){
+    const corners=d?.corners,half=d?.angle/2;
+    if(!Array.isArray(corners)||corners.length!==2||!finite(half)||half<=0||half>85||
+      !corners.every(c=>finite(c?.angle)&&Math.abs(c.angle)<=half+EPS&&finite(c?.fraction)&&c.fraction>=.02&&c.fraction<=1)||
+      corners[1].angle-corners[0].angle<.05-EPS)return null;
+    return corners.map(({angle,fraction})=>({angle,fraction}));
+  }
+  function insideCoverageOutline(forward,side,reach,corners){
+    const [a,b]=corners.map(c=>({x:Math.cos(c.angle*RAD)*c.fraction,y:Math.sin(c.angle*RAD)*c.fraction}));
+    const p={x:forward/reach,y:side/reach};
+    return cross(a,p)>=-EPS&&cross(diff(b,a),diff(p,a))>=-EPS&&cross(p,b)>=-EPS;
+  }
   const validCamera=c=>validPoint(c)&&finite(c.rotation)&&positive(c.coverage?.reachM)&&positive(c.coverage?.angle)&&c.coverage.angle<=170;
   function cameraViewAt(source,camera,target,walls,details=false){
     const v=diff(target,source),distanceM=Math.hypot(v.x,v.y),a=camera.rotation*RAD,half=camera.coverage.angle*RAD/2;
     const depthM=v.x*Math.cos(a)+v.y*Math.sin(a),side=-v.x*Math.sin(a)+v.y*Math.cos(a);
     let status='in-view';
+    const outline=coverageCorners(camera.coverage);
     if(distanceM<=EPS)status='at-camera';
     else if(depthM<0||Math.abs(Math.atan2(side,depthM))>half+EPS)status='out-of-angle';
-    else if(camera.coverage.rounded===false?depthM>camera.coverage.reachM*Math.cos(half)+EPS:distanceM>camera.coverage.reachM+EPS)status='out-of-range';
+    else if(outline?!insideCoverageOutline(depthM,side,camera.coverage.reachM,outline):
+      camera.coverage.rounded===false?depthM>camera.coverage.reachM*Math.cos(half)+EPS:distanceM>camera.coverage.reachM+EPS)status=outline?'outside-outline':'out-of-range';
     else if(walls.some(([p,q])=>blocks(source,target,p,q)))status='wall-blocked';
     return details?{status,distanceM,depthM}:status;
   }
@@ -175,5 +191,5 @@
       Math.abs(offset)<=verticalFovDeg*RAD/2+EPS?'within':offset>0?'above':'below';
     return {aimDownDeg,riseM,status};
   }
-  return Object.freeze({checkCctv,checkCctvTarget,checkFire,estimateImageDetail,checkCctvFraming});
+  return Object.freeze({checkCctv,checkCctvTarget,checkFire,estimateImageDetail,checkCctvFraming,coverageCorners});
 });

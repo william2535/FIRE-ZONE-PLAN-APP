@@ -545,7 +545,7 @@ function mountTiltControls(details,depthM,fmt){
 }
 const targetStatus={
  'in-view':'In planned view','wall-blocked':'Blocked by a traced wall','out-of-angle':'Outside the viewing angle',
- 'out-of-range':'Beyond the drawn range','at-camera':'Point is at the camera','off':'Coverage is off',
+ 'out-of-range':'Beyond the drawn range','outside-outline':'Outside the trimmed outline','at-camera':'Point is at the camera','off':'Coverage is off',
  'needs-setup':'Set the measured range and camera direction'
 };
 function showTarget(q){

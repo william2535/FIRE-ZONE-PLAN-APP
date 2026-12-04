@@ -141,3 +141,23 @@ test('CCTV mount check uses camera forward depth and keeps vertical framing inde
   const upper=checkCctvFraming({...setup,targetHeightM:6,tiltDownDeg:-14});
   assert(upper.aimDownDeg<0);assert.equal(upper.status,'within');
 });
+
+test('CCTV planning outline clips a trimmed corner without moving the other corner or changing optics',()=>{
+ const geom={enabled:true,angle:90,reachM:6,rounded:false};
+ const c=camera({x:.15,coverage:geom});
+ const target=(x,y)=>checkCctvTarget({floor:square,target:spot(x,y),cameras:[c]}).cameras[0];
+ const near=spot(.24,.44),trimmedSide=spot(.44,.30),keptSide=spot(.44,.70);
+ assert.equal(target(trimmedSide.x,trimmedSide.y).status,'in-view');
+ assert.equal(target(keptSide.x,keptSide.y).status,'in-view');
+ geom.corners=[{angle:-45,fraction:.35},{angle:45,fraction:1}];
+ assert.equal(target(near.x,near.y).status,'in-view');
+ assert.equal(target(trimmedSide.x,trimmedSide.y).status,'outside-outline');
+ const other=target(keptSide.x,keptSide.y);
+ assert.equal(other.status,'in-view');assert.equal(other.angle,90);
+ const area=checkCctv({floor:square,areas:[trimmedSide,keptSide],cameras:[c]});
+ assert.deepEqual(area.map(r=>r.status),['potential-gap','geometry-only']);
+ const blocked=checkCctvTarget({floor:square,target:keptSide,cameras:[c],walls:[wall(.3,.4,.7)]});
+ assert.equal(blocked.cameras[0].status,'wall-blocked');
+ geom.corners.reverse();
+ assert.equal(target(trimmedSide.x,trimmedSide.y).status,'in-view','invalid imported trims fall back to the standard view');
+});
