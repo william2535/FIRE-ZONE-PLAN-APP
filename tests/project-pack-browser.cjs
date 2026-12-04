@@ -4,7 +4,7 @@ const {openHeader}=require('./header-navigation.cjs');
 const entry=process.env.ZONE_ENTRY||'index.html';
 const source=fs.readFileSync(entry,'utf8');
 const marker="document.querySelector('.app').inert=true;\nensureUiState();";
-const hook=`window.packProbe={get:clone,screen:screenPoint,changed,ready:()=>projectsReady,recordIssue,restore,validateProject,
+const hook=`window.packProbe={get:clone,screen:screenPoint,coverageGrips:cctvCoverageHandles,changed,ready:()=>projectsReady,recordIssue,restore,validateProject,
  measureRings(){
   const arcs=[],old=ctx.arc,factor=planScaleCalibration()?.pixelsPerMetre*transform().s;
   ctx.arc=function(x,y,r,...rest){if(['#1769aa','#a6510c'].includes(this.strokeStyle))arcs.push({x,y,m:r/factor,color:this.strokeStyle,dash:this.getLineDash()});return old.call(this,x,y,r,...rest)};
@@ -416,6 +416,48 @@ const server=http.createServer((req,res)=>{
   const dims=await pack.evaluate(e=>[e.scrollWidth,e.clientWidth]);assert(dims[0]<=dims[1]+1,JSON.stringify(dims));
   await closePack.click();
   await page.setViewportSize({width:390,height:844});
+  // Real touch drag events through the mobile canvas, including off-centre grip starts.
+  await page.evaluate(async ()=>{
+   await packProbe.start('cctv');packProbe.setSurveyMode(true);
+   packProbe.change(s=>{
+    const o=s.symbols[0];o.x=.30;o.y=.39;o.rotation=0;o.coverage={...o.coverage,angle:40,reachM:3,rounded:false};
+   });
+  });
+  const grip=()=>page.evaluate(()=>packProbe.coverageGrips());
+  const camera=()=>page.evaluate(()=>packProbe.get().symbols[0]);
+  const inputSession=await page.context().newCDPSession(page);
+  const swipeGrip=async(p,q,{cancel=false}={})=>{
+   const bounds=await page.locator('#canvas').boundingBox();
+   const point=r=>[{x:bounds.x+r.x,y:bounds.y+r.y}];
+   await inputSession.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:point(p)});
+   await inputSession.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:point(q)});
+   await inputSession.send('Input.dispatchTouchEvent',{type:cancel?'touchCancel':'touchEnd',touchPoints:[]});
+  };
+  assert.equal(await grip(),null);
+  await page.locator('#surveySelect').click();
+  await tap({x:.30,y:.39});
+  assert.match(await page.locator('#selectionText').textContent(),/Gold: aim \+ range/);
+  const origin=await camera();
+  const h=await grip(),centre=h.handles.find(p=>p.kind==='centre');
+  const from={x:centre.x-4,y:centre.y+3};
+  await swipeGrip(from,{x:from.x+.5,y:from.y+1});assert.deepEqual(await camera(),origin);
+  await swipeGrip(from,{x:from.x+16,y:from.y+25},{cancel:true});assert.deepEqual(await camera(),origin);
+  await swipeGrip(from,{x:from.x+16,y:from.y+25});
+  let aimed=await camera();
+  assert(aimed.rotation>10&&aimed.rotation<35,JSON.stringify(aimed));
+  assert(aimed.coverage.reachM>origin.coverage.reachM);
+  assert.equal(aimed.coverage.angle,origin.coverage.angle);
+  assert.deepEqual([aimed.x,aimed.y],[origin.x,origin.y]);
+  const h2=await grip(),edge=h2.handles.find(p=>p.side===-1),a=Math.atan2(edge.y-h2.center.y,edge.x-h2.center.x)-.23;
+  const rad=Math.hypot(edge.x-h2.center.x,edge.y-h2.center.y);
+  await swipeGrip(edge,{x:h2.center.x+rad*Math.cos(a),y:h2.center.y+rad*Math.sin(a)});
+  const widened=await camera();
+  assert(widened.coverage.angle>aimed.coverage.angle,JSON.stringify(widened));
+  assert.equal(widened.rotation,aimed.rotation);
+  assert.equal(widened.coverage.reachM,aimed.coverage.reachM);
+  await page.locator('#surveyUndo').click();
+  const undone=await camera();assert.deepEqual(undone.coverage,aimed.coverage);assert.equal(undone.rotation,aimed.rotation);
+  await inputSession.detach();
   // Architecture features use one floor model across every discipline and both drawing views.
   const floorWindow=()=>page.evaluate(()=>packProbe.get().windows);
   const surveyWindow=page.getByRole('button',{name:'Add window',exact:true});
