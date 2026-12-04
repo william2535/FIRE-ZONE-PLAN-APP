@@ -1,0 +1,83 @@
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {checkCctv,checkFire}=require('../app/src/main/assets/coverage-check-core.js');
+
+const square={width:1000,height:1000,metresPerPixel:.01};
+const wide={width:1000,height:500,metresPerPixel:.01};
+const camera=(extras={})=>({id:'C1',x:.25,y:.5,rotation:0,coverage:{enabled:true,angle:90,reachM:5,rounded:true},...extras});
+const spot=(x,y)=>({id:'S',label:'Loading bay',x,y});
+const wall=(x,a,b)=>({kind:'wall',points:[{x,y:a},{x,y:b}]});
+const cctv=(extras={})=>checkCctv({floor:square,areas:[spot(.5,.5)],cameras:[camera()],...extras})[0];
+
+test('CCTV tests metric distance and clock-wise rotation with non-square source image',()=>{
+  assert.equal(cctv({areas:[spot(.75,.5)],floor:wide}).status,'geometry-only');
+  assert.equal(cctv({areas:[spot(.751,.5)]}).status,'potential-gap');
+  assert.equal(cctv({areas:[spot(.25,.98)],floor:wide,cameras:[camera({rotation:90})]}).status,'geometry-only');
+  assert.equal(cctv({areas:[spot(.25,.98)],floor:wide,cameras:[camera({rotation:-90})]}).status,'potential-gap');
+  assert.equal(cctv({areas:[spot(.5,.89)],floor:wide}).status,'geometry-only');
+  assert.equal(cctv({areas:[spot(.5,.89)],floor:square}).status,'potential-gap');
+});
+test('CCTV distinguishes triangle drawn range from rounded range and does not treat PTZ sweep as coverage',()=>{
+  const setting=camera().coverage;
+  assert.equal(cctv({areas:[spot(.7,.5)]}).status,'geometry-only');
+  assert.equal(cctv({areas:[spot(.7,.5)],cameras:[camera({coverage:{...setting,rounded:false}})]}).status,'potential-gap');
+  assert.equal(cctv({areas:[spot(.1,.5)],cameras:[camera({type:'cctvPtz',coverage:{...setting,ptz:true}})]}).status,'potential-gap');
+});
+test('CCTV traced walls block direct line of sight, but a mounting wall and ink do not',()=>{
+  assert.equal(cctv({walls:[wall(.4,.2,.8)]}).status,'potential-gap');
+  assert.equal(cctv({walls:[wall(.4,.2,.49),wall(.4,.51,.8)]}).status,'geometry-only');
+  assert.equal(cctv({walls:[wall(.25,.2,.8)]}).status,'geometry-only');
+  assert.equal(cctv({walls:[{...wall(.4,.2,.8),kind:'pen'}]}).status,'geometry-only');
+  assert.equal(cctv({walls:[{kind:'wall',points:[{x:.4,y:.5},{x:.55,y:.5}]}]}).status,'potential-gap');
+});
+test('CCTV does not assume scale, active cameras or measured reach',()=>{
+  assert.equal(cctv({floor:{width:1000,height:1000}}).status,'not-assessed');
+  assert.equal(cctv({cameras:[]}).status,'not-assessed');
+  assert.equal(cctv({cameras:[camera({coverage:{enabled:true,angle:90,reach:40}})]}).status,'needs-review');
+  assert.equal(cctv({cameras:[camera(),camera({rotation:undefined})]}).status,'needs-review');
+  assert.equal(cctv({walls:[{kind:'wall',points:[{x:-5,y:0},{x:1,y:1}]}]}).status,'needs-review');
+});
+test('CCTV area result returns a navigable uncovered plan point and counts',()=>{
+  const a={id:'A',label:'Landing',x:.35,y:.1,width:.45,height:.55};
+  const row=cctv({areas:[a]});
+  assert.equal(row.status,'potential-gap');
+  assert(row.coveredCount>0&&row.coveredCount<row.sampleCount);
+  assert.equal(row.id,'A');
+  assert.equal(row.markers[0],row.point);
+  assert(row.point.y>=a.y&&row.point.y<=a.y+a.height);
+});
+const area={id:'R',label:'Workshop',x:.1,y:.1,width:.8,height:.8,required:true,flat:true,unobstructed:true,ceilingHeightM:3,detectorType:'smoke'};
+const profile={edition:'Engineer-verified test rule',smoke:{maxDistanceM:6,maxHeightM:8},heat:{maxDistanceM:4,maxHeightM:6}};
+const smoke={id:'D1',x:.5,y:.5,type:'smoke'};
+const fire=(extras={})=>checkFire({floor:square,areas:[area],detectors:[smoke],profile,...extras})[0];
+test('fire needs explicit flat-room, height, scale and rule evidence',()=>{
+  assert.equal(fire({areas:[{...area,required:false}]}).status,'not-assessed');
+  assert.equal(fire({areas:[{...area,flat:false}]}).status,'needs-review');
+  assert.equal(fire({areas:[{...area,unobstructed:false}]}).status,'needs-review');
+  assert.equal(fire({areas:[{...area,ceilingHeightM:8.1}]}).status,'needs-review');
+  assert.equal(fire({areas:[{...area,ceilingHeightM:null}]}).status,'needs-review');
+  assert.equal(fire({areas:[{...area,detectorType:'beam'}]}).status,'needs-review');
+  assert.equal(fire({profile:null}).status,'needs-review');
+  assert.equal(fire({floor:null}).status,'not-assessed');
+});
+test('fire can provide supported geometry, never a compliance pass',()=>{
+  const row=fire();
+  assert.equal(row.status,'geometry-only');
+  assert.equal(row.edition,profile.edition);
+  assert.match(row.reason,/engineer review/);
+  assert.equal(fire({areas:[{...area,detectorType:'heat'}],detectors:[{...smoke,type:'heat'}]}).status,'potential-gap');
+});
+test('fire flags the gap on the correct room; rejects different room, detector kind and boundary positions',()=>{
+  const left={...area,x:.1,width:.3};
+  assert.equal(fire({areas:[left]}).status,'potential-gap');
+  assert.equal(fire({areas:[left],detectors:[{...smoke,x:.1}]}).status,'needs-review');
+  assert.equal(fire({detectors:[{...smoke,type:'heat'}]}).status,'potential-gap');
+  assert.equal(fire({detectors:[{...smoke,x:.2}]}).status,'potential-gap');
+  const row=fire({detectors:[{...smoke,x:.2}]});
+  assert(row.markers.length>0);
+  assert(row.point.x>=area.x&&row.point.x<=area.x+area.width);
+});
+test('fire does not infer geometry from exact-radius/borderline sample results',()=>{
+  const exact={...profile,smoke:{...profile.smoke,maxDistanceM:Math.hypot(4,4)}};
+  assert.equal(fire({profile:exact}).status,'needs-review');
+});

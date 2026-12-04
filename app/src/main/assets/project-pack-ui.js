@@ -1,0 +1,347 @@
+// Zone Sketch Project Pack. Embedded into the standalone editors by scripts/embed_project_pack.py.
+(()=>{
+'use strict';
+const Pack=globalThis.ZoneSketchPack,Coverage=globalThis.ZoneSketchCoverage;
+const p=$('zsPackDialog'), body=$('zsPackBody'), status=$('zsPackStatus'), bar=$('zsPackDrawBar');
+const profile={edition:'BS 5839-1:2025',smoke:{maxDistanceM:7.5,maxHeightM:10.5},heat:{maxDistanceM:5.3,maxHeightM:7.5}};
+const statusLabels={'potential-gap':'Potential gap','needs-review':'Needs review','not-assessed':'Not assessed','geometry-only':'No gaps found in this geometry check'};
+let tab='spec',draft=null,focusArea=null,overlay=false,returnFocus=null,coverageCache=null;
+const node=(tag,value,cls)=>{const e=document.createElement(tag);if(value!==undefined)e.textContent=value;if(cls)e.className=cls;return e};
+const add=(container,tag,value,cls)=>{const e=node(tag,value,cls);container.append(e);return e};
+const action=(container,label,fn)=>{const b=add(container,'button',label);b.type='button';b.onclick=async()=>{b.disabled=true;status.textContent='';try{await fn()}catch(e){status.textContent=e?.message||'Could not finish this action.'}finally{b.disabled=false}};return b};
+const group=(container)=>add(container,'div',undefined,'zsPackActions');
+const field=(container,label,value,opt={})=>{
+ const box=add(container,'label',label);
+ const el=add(box,opt.choices?'select':opt.multi?'textarea':'input');
+ if(opt.choices)for(const [v,name] of opt.choices){const o=add(el,'option',name);o.value=v}
+ if(opt.check){el.type='checkbox';el.checked=!!value;box.classList.add('zsPackCheck')}
+ else{if(el.tagName==='INPUT')el.type=opt.type||'text';el.value=value??'';if(opt.max)el.maxLength=opt.max;if(opt.type==='number'){el.min=opt.min??'0';el.step=opt.step??'any'}}
+ return el;
+};
+const note=(s)=>add(body,'p',s,'zsPackNote');
+const pack=()=>Pack.normalise(state.projectPack);
+const money=(pence)=>new Intl.NumberFormat('en-GB',{style:'currency',currency:'GBP'}).format(pence/100);
+const revision=()=>state.meta?.revision?.trim()||'Working drawing';
+const escFile=(s)=>String(s).replace(/[^a-zA-Z0-9_-]/g,'-').slice(0,48);
+const cleanText=(v,n=160)=>String(v??'').trim().slice(0,n);
+function savePack(next){state.projectPack=next;persist();return saveNow()}
+async function savedPack(next){if(!await savePack(next))throw Error('Project Pack could not be saved locally. Export an editable site backup before leaving.')}
+function list(parent,lines){const ul=add(parent,'ul');for(const s of lines)add(ul,'li',s);return ul}
+function rows(parent,items,make){for(const item of items)make(add(parent,'div',undefined,'zsPackCard'),item)}
+function drawSize(f){return loadDataImage(f.data.image).then(i=>[i.width,i.height]).catch(()=>null)}
+async function takeSnapshot(project=state){
+ if(project===state)syncFloor();
+ const dims=new Map(await Promise.all(project.floors.map(async f=>[f.id,await drawSize(f)])));
+ const snapshot=Pack.snapshot(project,{
+  deviceLabel:o=>symbolNames[o.type]||SYSTEM_SYMBOLS[o.type]?.name||o.type,
+  isSurvey:o=>symbolScope(o)==='survey',
+  routeLength:(item,kind,f)=>{
+   const dimsForFloor=dims.get(f.id);if(!dimsForFloor)return null;
+   const [w,h]=dimsForFloor,d=f.data;const cal=planScaleCalibration(d,w,h);
+   if(!cal)return null;
+   const distance=points=>points?.length>1?points.slice(1).reduce((sum,b,i)=>sum+Math.hypot((b.x-points[i].x)*w,(b.y-points[i].y)*h)*cal.metresPerPixel,0):null;
+   if(kind==='circuits'&&item.complete&&!item.editDraft&&!item.routeDraft){
+    const values=(item.legs||[]).map(leg=>distance(cbPlanPathForLeg(item,leg,d)));
+    return values.length&&values.every(Number.isFinite)?values.reduce((a,b)=>a+b,0):null;
+   }
+   // A default connection diagram is not a measured cable run.
+   if(kind==='connections'&&item.route?.length)return distance(connectionPath(item,d));
+   return null;
+  }
+ });
+ return snapshot;
+}
+async function exportPdf(title,lines,name,issue=null){
+ const pdf=new PlanPdf(), width=1400,height=1780;
+ let c,x,y;
+ const page=()=>{c=document.createElement('canvas');c.width=width;c.height=height;x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,width,height);x.fillStyle='#12312b';x.fillRect(0,0,width,150);x.fillStyle='#fff';x.font='bold 38px system-ui';x.fillText(title,70,92,width-140);x.fillStyle='#1e293b';x.font='25px system-ui';y=215;};
+ const done=async()=>{await pdf.page(c);c.width=c.height=1;};
+ page();
+ for(const text of lines){
+  let line='';
+  const chunks=String(text).split(/\s+/).flatMap(w=>w.length>70?w.match(/.{1,70}/gu):[w]);
+  for(const word of chunks){
+   if(line&&x.measureText(line+' '+word).width>width-140){if(y>height-70){await done();page()}x.fillText(line,70,y);y+=37;line=''}
+   line+=(line?' ':'')+word;
+  }
+  if(y>height-70){await done();page()}x.fillText(line,70,y);y+=47;
+ }
+ await done();
+ if(issue)for(const f of issue.project.floors){const drawing=await renderModeFloorCanvas(f,1800,'asfit',1,issue.project,issue);if(drawing.height>14000)throw Error('Drawing page exceeds export size.');await pdf.page(drawing);drawing.width=drawing.height=1;}
+ await shareBlob(pdf.finish(),filenameBase()+'-'+name+'.pdf');
+}
+const docHeader=(s)=>[s.site||'Untitled site',systemFor(s.systemType).name+' · Drawing '+(s.drawingRef||'not recorded')+' · Revision '+(s.revision||'working')];
+const deviceLine=d=>[d.floor||d.floorName,d.reference||d.label||d.type,d.label&&d.reference?d.label:'',d.status||d.state].filter(Boolean).join(' · ');
+function specView(){
+ const specs=pack().spec; note('Draft from the current survey. Device quantities and floor names come from the plan.');
+ const scope=field(body,'Scope',specs.scope,{multi:true,max:2000}), exclusions=field(body,'Exclusions',specs.exclusions,{multi:true,max:2000}), extra=field(body,'Engineer notes',specs.notes,{multi:true,max:2000});
+ const save=async()=>{const next=pack();next.spec={scope:scope.value,exclusions:exclusions.value,notes:extra.value};await savedPack(Pack.normalise(next));return next.spec};
+ const ctrls=group(body);
+ action(ctrls,'Save draft',async()=>{await save();status.textContent='Specification saved on this device.'});
+ action(ctrls,'Export specification PDF',async()=>{
+  const spec=await save(),s=await takeSnapshot();
+  await exportPdf('Draft specification',[...docHeader(s),'Scope: '+(spec.scope||'Not entered'),'Exclusions: '+(spec.exclusions||'Not entered'),'Engineer notes: '+(spec.notes||'Not entered'),'Areas and zones',...s.floors.flatMap(f=>[f.name,...(f.zones||[]).map(z=>'Zone '+z.number+' · '+z.name)]),'Device schedule',...s.devices.map(deviceLine)],'draft-specification');
+ });
+}
+function quoteView(){
+ const data=pack(),root=add(body,'div'),ctrls=group(body);
+ note('Review the quantities and set customer rates in GBP. VAT is not calculated or included. Add labour as a separate line; cable lengths are drawing estimates.');
+ const editor=[];
+ const addLine=(line)=>{
+  const card=add(root,'div',undefined,'zsPackQuoteLine');
+  const d=field(card,'Description',line.description,{max:160}), u=field(card,'Unit',line.unit,{max:20}), q=field(card,'Quantity',line.quantity,{type:'number',step:'0.01'});
+  const r=field(card,'Customer rate (£)',line.ratePence===null?'':(line.ratePence/100).toFixed(2),{type:'number',step:'0.01'});
+  const record={card,id:line.id,d,u,q,r};editor.push(record);
+  action(card,'Remove line',()=>{editor.splice(editor.indexOf(record),1);card.remove()});
+ };
+ const draftRows=()=>editor.map(({id,d,u,q,r})=>{
+  if(!d.value.trim()||!q.value.trim()||!r.value.trim())throw Error('Fill in a description, quantity and customer rate for each quote line (zero is allowed).');
+  const quantity=Number(q.value),ratePence=Pack.pence(r.value);
+  if(!Number.isFinite(quantity)||quantity<0||quantity>1000000||ratePence===null||!Number.isSafeInteger(ratePence))throw Error('Check the quote quantities and rates.');
+  return{id,description:d.value.trim(),unit:u.value.trim()||'each',quantity,ratePence};
+ });
+ const saved=async()=>{const next=pack();next.quote.lines=draftRows();await savedPack(next);return next};
+ const quotePdf=async(lines,s,title,rev)=>exportPdf(title,[...docHeader(s),'Quote revision: '+rev,'GBP · VAT not included',...lines.map(l=>l.description+' · '+l.quantity+' '+l.unit+' at '+money(l.ratePence)),'Total excluding VAT: '+money(Pack.quoteTotal(lines))],'quote-'+escFile(rev));
+ data.quote.lines.forEach(addLine);
+ action(ctrls,'Add survey quantities',async()=>{const s=await takeSnapshot();for(const l of Pack.quoteSeeds(s))if(!editor.some(e=>e.d.value.toLowerCase()===l.description.toLowerCase()&&e.u.value===l.unit))addLine({...l,ratePence:null});status.textContent='Review your quantities and fill in the rates.'});
+ action(ctrls,'Add line',()=>addLine({id:uid(),description:'',unit:'each',quantity:1,ratePence:null}));
+ action(ctrls,'Save quote draft',async()=>{const next=await saved();status.textContent='Draft saved · '+money(Pack.quoteTotal(next.quote.lines))});
+ action(ctrls,'Export draft PDF',async()=>{const next=await saved();await quotePdf(next.quote.lines,await takeSnapshot(),'Draft quote','draft')});
+ const rev=field(body,'Accepted quote revision','',{max:40});
+ action(body,'Save accepted quote snapshot',async()=>{if(!rev.value.trim())throw Error('Enter the accepted quote revision.');const next=await saved();const s=await takeSnapshot();await savedPack(Pack.acceptQuote(next,s,{revision:rev.value.trim(),at:new Date().toISOString()}));render();status.textContent='Accepted quote saved as a fixed revision.'});
+ rows(body,data.acceptedQuotes,(card,q)=>{
+  add(card,'strong','Accepted · '+q.revision);const lines=q.lines||q.quote?.lines||[];add(card,'p',money(Pack.quoteTotal(lines)));
+  action(card,'Export accepted PDF',()=>quotePdf(lines,q.drawing,'Accepted quote',q.revision));
+ });
+}
+function fitView(){
+ const data=pack();note('Keep the approved design separate from the editable plan. Use existing As-Fit records to record installed, removed and onsite-verified items. Proposed or unrecorded items are not assumed to be installed.');
+ add(body,'p',data.approvedDesign?'Approved design: '+data.approvedDesign.revision:'No approved design captured yet.');
+ if(!data.approvedDesign){
+ const rev=field(body,'Approved design revision','',{max:32});
+ action(body,'Capture approved design',async()=>{
+  if(!rev.value.trim())throw Error('Enter a design revision.');
+  const s=await takeSnapshot();
+  // Freeze the design geometry with the baseline. Do not copy photos, full background images or prior packs.
+  s.plan=state.floors.map(f=>({
+   id:f.id,name:f.name,scaleCalibration:recordCopy(f.data.scaleCalibration||null),
+   ...Object.fromEntries(['walls','shapes','doors','windows','shutters','stairs','labels'].map(k=>[k,recordCopy((f.data[k]||[]).map(({photos,image,...o})=>o))]))
+  }));
+  const next=Pack.approveDesign(pack(),s,{revision:rev.value.trim(),at:new Date().toISOString()});
+  await savedPack(next);render();status.textContent='Approved design captured. Your working drawing is unchanged.';
+ });
+ }
+ action(body,'Open As-Fit records',()=>{p.close();recordOpen()});
+ if(data.approvedDesign)action(body,'Show changes from design',async()=>{
+  const result=Pack.compare(data.approvedDesign,await takeSnapshot());
+  body.querySelector('#zsPackComparison')?.remove();const out=add(body,'section',undefined,'zsPackCard');out.id='zsPackComparison';add(out,'h3','Design vs working log');list(out,comparisonLines(result));
+ });
+ const issues=(state.issuedAsFits||[]).slice().reverse();
+ if(!issues.length)note('Issue an As-Fit revision in As-Fit records to export an issued handover or prepare a Jobs handoff.');
+ rows(body,issues,(card,issue)=>{
+  add(card,'strong','Issued As-Fit · '+issue.revision);
+  add(card,'p','Issued by '+issue.by+' · '+issue.note);
+  action(card,'Export handover pack PDF',async()=>{
+   const s=await takeSnapshot(issue.project), baseline=(issue.project.projectPack&&Pack.normalise(issue.project.projectPack).approvedDesign)||null;
+   const coverage=[];
+   if(['fire','cctv'].includes(issue.project.systemType))for(const f of issue.project.floors){
+    if(!areas(f.data).length)continue;
+    const image=await loadDataImage(f.data.image).catch(()=>null);
+    coverage.push(f.name,...checkCoverage(f.data,image,issue.project.systemType,true).map(({area,result:r})=>area.label+' · '+statusLabels[r.status]+' · '+r.reason+(r.edition?' '+r.edition+'.':'')));
+   }
+   await exportPdf('As-Fit handover',[...docHeader(s),'Issued by '+issue.by+' · '+issue.at,issue.note,'Device schedule · record states',...s.devices.map(deviceLine),...(baseline?['Changes from approved design '+baseline.revision,...comparisonLines(Pack.compare(baseline,s))]:['No approved comparison baseline recorded.']),...(coverage.length?['Coverage screening from this issued drawing · recorded devices only',...coverage]:[]),'Site verification and certification are separate.'],'handover-'+escFile(issue.revision),issue);
+  });
+ });
+}
+function comparisonLines(result){
+ const xs=Array.isArray(result)?result:result?.changed||[];
+ const changes={'moved-on-drawing':'Moved on drawing','type-changed':'Device type changed','route-changed':'Route changed','state-changed':'Record state changed','added-to-drawing':'Added to drawing','removed-record':'Marked removed','missing-from-drawing':'Missing from working drawing'};
+ return xs.length?xs.map(x=>[x.floor,x.reference,x.label,changes[x.change]||x.change].filter(Boolean).join(' · ')):['No differences recorded.'];
+}
+const usable=o=>!['removed'].includes(recordState(o));
+const installed=o=>['existing','installed','verified'].includes(recordState(o));
+function geometryKey(d){
+ const s=JSON.stringify([d.scaleCalibration,d.image?.length,d.image?.slice(0,128),d.image?.slice(-128),(d.walls||[]).map(w=>w.points),(d.doors||[]).map(o=>[o.a,o.b]),(d.windows||[]).map(o=>[o.a,o.b]),(d.shutters||[]).map(o=>[o.a,o.b])]);
+ let hash=2166136261;for(let i=0;i<s.length;i++){hash^=s.charCodeAt(i);hash=Math.imul(hash,16777619)}return (hash>>>0).toString(36);
+}
+function areas(data=state){return Array.isArray(data.coverageAreas)?data.coverageAreas.filter(a=>a&&typeof a.id==='string'&&typeof a.label==='string'&&[a.x,a.y,a.width,a.height].every(Number.isFinite)).slice(0,40):[]}
+function checkCoverage(data=state, image=img, system=state.systemType, forceInstalled=false){
+ const list=areas(data), key=geometryKey(data), cal=image?planScaleCalibration(data,image.width,image.height):null;
+ const floor=image&&{width:image.width,height:image.height,metresPerPixel:cal?.metresPerPixel};
+ const settings=data.coverageSettings||{},isFire=system==='fire',isCctv=system==='cctv';
+ const survey=symbolsForMode(data.symbols,'survey').filter(o=>forceInstalled||settings.installed?installed(o):usable(o));
+ const applicable=list.filter(a=>a.key===key);
+ const results=new Map();
+ if(isFire&&settings.fire)for(const r of Coverage.checkFire({areas:applicable,detectors:survey.filter(o=>['smoke','heat'].includes(o.type)),floor,profile}))results.set(r.id,r);
+ if(isCctv)for(const r of Coverage.checkCctv({areas:applicable,cameras:survey.filter(o=>isCameraType(o.type)).map(o=>({...o,coverage:cctvCoverage(o)})),walls:data.walls,floor}))results.set(r.id,r);
+ return list.map(a=>({area:a,result:results.get(a.id)||{status:a.key===key?'not-assessed':'needs-review',reason:a.key===key?'Detector layout checking is off.':'The plan or scale changed. Re-mark the area before relying on a check.',point:{x:a.x+a.width/2,y:a.y+a.height/2},markers:[]}}));
+}
+function coverageView(){
+ const fire=state.systemType==='fire';
+ if(!fire&&state.systemType!=='cctv'){note('Geometry screening is available for Fire and CCTV projects.');return}
+ add(body,'h3','Current floor · '+activeFloor().name);
+ if(fire){
+  const enabled=field(body,'Enable optional BS 5839-1:2025 point-detector layout screening',state.coverageSettings?.fire,{check:true});
+  enabled.onchange=()=>{state.coverageSettings={...state.coverageSettings,fire:enabled.checked};persist();render();draw()};
+  note('Non-domestic, enclosed rectangular rooms with plain flat ceilings only. The horizontal screen does not check wall clearance, obstructions, mounting, ventilation, device suitability or compliance. Exclude corridors, voids and special layouts.');
+  const l=add(body,'a','Apollo BS 5839-1:2025 detector guidance');l.href='https://www.apollo-fire.co.uk/globalassets/downloadable-content/apollo-pocket-guide_BS_5839-1_2025.pdf#page=9';l.target='_blank';l.rel='noopener noreferrer';
+ }else note('Uses the measured range, angle and heading of enabled cameras and traced walls on this floor. This is an estimate, not proof of image detail, lighting or onsite visibility.');
+ const installedOnly=field(body,'Use recorded existing / installed / verified devices only',state.coverageSettings?.installed,{check:true});
+ installedOnly.onchange=()=>{state.coverageSettings={...state.coverageSettings,installed:installedOnly.checked};persist();render();draw()};
+ if(!img||!planScaleCalibration())note('Calibrate this floor from the Canvas menu before checking coverage.');
+ const buttons=group(body);
+ action(buttons,'Mark assessment area',()=>startArea());
+ action(buttons,overlay?'Hide overlay':'Show overlay',()=>{overlay=!overlay;render();draw()});
+ const checks=checkCoverage();
+ const counts={};for(const {result:r} of checks)counts[r.status]=(counts[r.status]||0)+1;
+ if(checks.length)note(Object.entries(counts).map(([k,n])=>statusLabels[k]+': '+n).join(' · '));
+ else note('No marked areas. Pick two opposite corners of a room or CCTV area to start.');
+ rows(body,checks,(card,{area:a,result:r})=>{
+  add(card,'strong',a.label+' · '+statusLabels[r.status]);add(card,'p',r.reason);
+  if(r.sampleCount)add(card,'p',r.coveredCount+' of '+r.sampleCount+' sampled points within modelled views.');
+  if(r.edition)add(card,'p',r.edition+' · '+r.maxDistanceM+' m horizontal screening limit');
+  const menu=group(card);
+  action(menu,'Show on plan',()=>{
+   if(!img)return;overlay=true;focusArea=a.id;p.close();const target=r.point||a,v=transform();
+   pan.x=-(target.x-.5)*img.width*v.s;pan.y=-(target.y-.5)*img.height*v.s;draw();
+  });
+  action(menu,'Edit area details',()=>areaDetails(a));
+  action(menu,'Remove area',async()=>{if(!confirm('Remove this coverage area? Drawing and devices are unchanged.'))return;state.coverageAreas=areas().filter(o=>o.id!==a.id);persist();await saveNow();render();draw()});
+ });
+ action(buttons,'Export floor coverage PDF',async()=>{
+  if(!checks.length)throw Error('Mark an area before exporting.');
+  const now=new Date().toISOString();
+  await exportPdf(fire?'Fire detector layout screening':'CCTV coverage estimate',[
+   state.site+' · '+activeFloor().name,'Drawing reference '+(state.meta?.drawingRef||'not recorded')+' · Revision '+revision(),'Generated '+now,
+   fire?profile.edition+' · Horizontal spacing only; not a compliance certificate.':'2D geometry only; verify actual visibility, lighting and image detail onsite.',
+   state.coverageSettings?.installed?'Recorded existing/installed/verified devices only.':'Working plan (not an installed-only survey).',
+   ...checks.map(({area,result:r})=>area.label+' · '+statusLabels[r.status]+' · '+r.reason+(r.sampleCount?' '+r.coveredCount+'/'+r.sampleCount+' sample points.':''))
+  ],'coverage-'+escFile(activeFloor().name));
+ });
+}
+function startArea(){
+ if(!img)throw Error('Import a plan or start a blank floor first.');
+ if(areas().length>=40)throw Error('This floor already has 40 assessment areas.');
+ draft={project:currentProject,floor:state.activeFloor,start:null};p.close();bar.hidden=false;
+ $('zsPackDrawHint').textContent='Tap the first inside corner of the assessment area.';draw();
+}
+function stopArea(reopen=false){
+ draft=null;bar.hidden=true;draw();
+ if(reopen)open('coverage',false);
+}
+$('zsPackCancelArea').onclick=()=>stopArea(true);
+function pickAreaPoint(e){
+ if(!draft)return;
+ e.preventDefault();e.stopImmediatePropagation();
+ // Require a deliberate single pointer. Ignore an extra touch during a draw.
+ if(e.type!=='pointerup'||!e.isPrimary||e.button!==0)return;
+ if(!img||draft.project!==currentProject||draft.floor!==state.activeFloor){stopArea();return}
+ const q=point(e.clientX,e.clientY);
+ if(!draft.start){draft.start=q;$('zsPackDrawHint').textContent='Tap the opposite inside corner.';draw();return}
+ const a=draft.start;
+ const width=Math.abs(a.x-q.x),height=Math.abs(a.y-q.y);
+ if(width<.003||height<.003){$('zsPackDrawHint').textContent='Choose a corner farther away.';return}
+ const box={id:uid(),label:'',key:geometryKey(state),x:Math.min(a.x,q.x),y:Math.min(a.y,q.y),width,height};
+ stopArea();open('coverage',false);areaDetails(box);
+}
+for(const event of ['pointerdown','pointermove','pointerup','pointercancel','dblclick'])canvas.addEventListener(event,pickAreaPoint,{capture:true});
+window.addEventListener('keydown',e=>{if(draft&&e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();stopArea(true)}},{capture:true});
+function areaDetails(a){
+ body.replaceChildren();const fire=state.systemType==='fire';
+ add(body,'h3','Assessment area details');
+ const label=field(body,'Area name',a.label,{max:70});
+ let required,clear,height,kind;
+ if(fire){
+  required=field(body,'Detection is required here under the design brief',a.required,{check:true});
+  clear=field(body,'Enclosed rectangular room with a plain, unobstructed flat ceiling; not a corridor, void or special layout',a.flat&&a.unobstructed,{check:true});
+  height=field(body,'Ceiling height (m)',a.ceilingHeightM,{type:'number',min:0.1});
+  kind=field(body,'Required detector type',a.detectorType||'',{choices:[['','Select a type'],['smoke','Point smoke'],['heat','Point heat']]});
+ }
+ const btns=group(body);
+ action(btns,'Save area',async()=>{
+   if(!label.value.trim())throw Error('Name this area.');
+   const n={...a,label:label.value.trim(),required:!!required?.checked,flat:!!clear?.checked,unobstructed:!!clear?.checked,ceilingHeightM:Number(height?.value)||null,detectorType:kind?.value||null};
+   state.coverageAreas=[...areas().filter(o=>o.id!==n.id),n];overlay=true;focusArea=n.id;persist();
+   if(!await saveNow())throw Error('This coverage area is in memory but was not saved.');
+   render();draw();
+ });
+ action(btns,'Cancel',render);
+}
+globalThis.zsPackPaint=(ctx,map)=>{
+ if(overlay&&!draft&&['fire','cctv'].includes(state.systemType)){
+  // Recompute once per edit/area/settings signature, not on every pan or zoom frame.
+  const sig=JSON.stringify([currentProject,state.activeFloor,editRevision,img?.src?.length,state.coverageSettings,areas()]);
+  if(sig!==coverageCache?.key)coverageCache={key:sig,checks:checkCoverage(),geometry:geometryKey(state)};
+  ctx.save();
+  for(const {area:a,result:r} of coverageCache.checks){
+   if(a.key!==coverageCache.geometry)continue; // Do not paint stale coordinates.
+   const c=map(a),d=map({x:a.x+a.width,y:a.y+a.height});
+   const colour=r.status==='potential-gap'?'#a63737':r.status==='geometry-only'?'#227b76':'#98600a';
+   ctx.strokeStyle=colour;ctx.fillStyle=colour+'29';ctx.lineWidth=focusArea===a.id?3:1.7;
+   ctx.setLineDash(r.status==='geometry-only'?[]:[5,3]);ctx.fillRect(c.x,c.y,d.x-c.x,d.y-c.y);ctx.strokeRect(c.x,c.y,d.x-c.x,d.y-c.y);
+   ctx.setLineDash([]);ctx.fillStyle=colour;
+   for(const m of r.markers||[]){const at=map(m);ctx.beginPath();ctx.arc(at.x,at.y,3,0,Math.PI*2);ctx.fill()}
+  }
+  ctx.restore();
+ }
+ if(draft?.start){const q=map(draft.start);ctx.save();ctx.fillStyle='#125947';ctx.beginPath();ctx.arc(q.x,q.y,5,0,Math.PI*2);ctx.fill();ctx.restore()}
+};
+function jobsView(){
+ note('Export an issued As-Fit drawing to Jobs. Import it in Sites → Import Zone Sketch, or in the job’s Plan import, then choose the job type. Jobs uses that choice for supported forms. Test results and sign-off remain the engineer’s responsibility.');
+ note('Jobs imports recognised symbols as assets across record states. Check proposed and removed items in Jobs; use the separate recorded-device schedule to verify what belongs in the certificate.');
+ const issues=(state.issuedAsFits||[]).slice().reverse();
+ if(!issues.length){note('Issue an As-Fit revision first.');action(body,'Open As-Fit records',()=>{p.close();recordOpen()});return}
+ rows(body,issues,(card,issue)=>{
+  add(card,'strong','Revision '+issue.revision);
+  action(card,'Export drawing for Jobs',async()=>{
+   // Exact issued v1 envelope supported by the existing Jobs importer.
+   const {id,revision,note,by,at}=issue, project=recordCopy(issue.project);
+   delete project.projectPack; // Do not transfer internal rates, specifications or feedback.
+   for(const f of project.floors){delete f.data.coverageAreas;delete f.data.coverageSettings}
+   delete project.coverageAreas;delete project.coverageSettings;
+   const file=new Blob([JSON.stringify({format:'ZoneSketchByWill',version:1,project,issuedAsFit:{id,revision,note,by,at}})],{type:'application/json'});
+   if(file.size>32*1024*1024)throw Error('This drawing exceeds the 32 MB Jobs import limit. Export a handover PDF instead.');
+   await shareBlob(file,filenameBase()+'-jobs-'+escFile(revision)+'.zonesketch.json');
+  });
+  action(card,'Export recorded-device schedule PDF',async()=>{
+   const s=await takeSnapshot(issue.project);
+   const devices=s.devices.filter(d=>['existing','installed','verified'].includes(d.state||d.status));
+   await exportPdf('Recorded-device schedule',[...docHeader(s),'Existing, installed or verified records only. Confirm before issuing any certificate.',...devices.map(deviceLine)],'recorded-devices-'+escFile(issue.revision));
+  });
+ });
+}
+function helpView(){
+ const skills=[
+  ['Specification','Read your drawing and device schedule before filling in scope and exclusions.'],
+  ['Quote','Start with survey quantities, then edit the quantities, rates and labour before exporting.'],
+  ['Coverage','Calibrate the current floor and mark an area to flag potential geometry gaps.'],
+  ['As-Fit','Confirm the planned baseline first. Record onsite states and issue a separate revision.'],
+  ['Jobs','Import the issued drawing as a file, choose the job type in Jobs, then complete the forms.']
+ ];
+ for(const [t,help] of skills){add(body,'h3',t);note(help)}
+ note('Feedback files are prepared and shared by you. No customer name, floor plan, photo or screenshot is included automatically.');
+ const kind=field(body,'Feedback type','bug',{choices:[['bug','Report a problem'],['feature','Suggest a feature']]});
+ const task=field(body,'What were you trying to do?',undefined,{multi:true,max:1000}), details=field(body,'What happened or would help?',undefined,{multi:true,max:2000});
+ action(body,'Share feedback draft',async()=>{
+  if(!task.value.trim()||!details.value.trim())throw Error('Fill in both feedback fields first.');
+  const version=document.body.dataset.version||document.querySelector('meta[name="app-version"]')?.content||'0.64 + Project Pack test build';
+  const mode=surveyMode?'Survey':'Drawing',system=systemFor(state.systemType).name;
+  const content=[kind.value==='feature'?'Feature request':'Problem report','Zone Sketch '+version,mode+' · '+system,'Trying to do: '+task.value.trim(),'Notes: '+details.value.trim()].join('\n');
+  await shareBlob(new Blob([content],{type:'text/plain'}),'zone-sketch-'+kind.value+'.txt');
+ });
+}
+const views={spec:specView,quote:quoteView,coverage:coverageView,fit:fitView,jobs:jobsView,help:helpView};
+function render(){status.textContent='';body.replaceChildren();p.querySelectorAll('[data-zs-pack-tab]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.zsPackTab===tab)));views[tab]();}
+function open(next='spec',remember=true){
+ if(!currentProject)return;
+ if(remember)returnFocus=document.activeElement;
+ closeToolMenus();tab=next;render();
+ if(!p.open)p.showModal();
+}
+$('zsPackOpen').onclick=()=>open();
+$('zsPackCoverage').onclick=()=>open('coverage');
+$('zsPackHelpOpen').onclick=()=>open('help');
+$('zsPackClose').onclick=()=>p.close();
+p.addEventListener('close',()=>{if(!p.open&&!draft&&returnFocus?.isConnected&&returnFocus.getClientRects().length)returnFocus.focus()});
+p.querySelectorAll('[data-zs-pack-tab]').forEach(b=>b.onclick=()=>{tab=b.dataset.zsPackTab;render()});
+})();

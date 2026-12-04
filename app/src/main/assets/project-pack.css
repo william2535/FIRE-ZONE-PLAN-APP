@@ -1,0 +1,24 @@
+#zsPackDialog{box-sizing:border-box;width:min(760px,calc(100vw - 24px));max-width:none;max-height:86dvh;padding:0;overflow:auto;color:#e7f5ee;background:#101b19;border:1px solid #547268;border-radius:16px;box-shadow:0 22px 90px #000a}
+#zsPackDialog::backdrop{background:#091312bb}
+#zsPackDialog header{position:sticky;top:0;z-index:1;display:flex;gap:12px;align-items:center;justify-content:space-between;padding:14px 16px;background:#101b19;border-bottom:1px solid #2c453d}
+#zsPackDialog h2{font-size:1.25rem;margin:0}
+#zsPackDialog nav,.zsPackActions{display:flex;flex-wrap:wrap;gap:7px;padding:0}
+#zsPackDialog nav,#zsPackBody,#zsPackStatus{padding:10px 16px}
+#zsPackDialog h3{font-size:1rem;margin:10px 0 5px}
+#zsPackDialog button,#zsPackDrawBar button{min-height:42px}
+#zsPackDialog button[aria-pressed=true]{color:#0a2014;background:#8bddad;border-color:#8bddad}
+#zsPackDialog :focus-visible{outline:2px solid #9bf1cb;outline-offset:2px}
+#zsPackDialog label{display:flex;flex-direction:column;gap:4px;margin:8px 0;min-width:0;font-weight:700}
+#zsPackDialog label.zsPackCheck{flex-direction:row-reverse;justify-content:flex-end;align-items:start;gap:8px}
+#zsPackDialog input:not([type=checkbox]),#zsPackDialog select,#zsPackDialog textarea{box-sizing:border-box;width:100%;font:inherit;color:#effaf4;background:#1b2c28;border:1px solid #547268;border-radius:6px;padding:7px}
+#zsPackDialog input[type=checkbox]{margin:4px 0;accent-color:#82d7a4;flex:none}
+#zsPackDialog a{color:#aaf1c5}
+#zsPackDialog p,#zsPackDialog li{overflow-wrap:anywhere}
+.zsPackNote{color:#c7dbd2;line-height:1.45}
+.zsPackCard,.zsPackQuoteLine{border:1px solid #456358;border-radius:9px;padding:9px;margin:8px 0}
+.zsPackQuoteLine{display:grid;grid-template-columns:2fr 1fr 1fr 1fr auto;gap:7px;align-items:end}
+.zsPackQuoteLine label{min-width:0}
+#zsPackStatus{min-height:1.2em;margin:0;color:#f9d689}
+#zsPackDrawBar{position:fixed;z-index:1200;left:50%;transform:translateX(-50%);bottom:max(64px,env(safe-area-inset-bottom));width:min(460px,calc(100vw - 22px));box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;background:#16382c;color:#effff7;border:1px solid #74b99a;border-radius:9px;pointer-events:auto}
+#zsPackDrawBar[hidden]{display:none}
+@media(max-width:580px){.zsPackQuoteLine{grid-template-columns:1fr 1fr}.zsPackQuoteLine label:first-child{grid-column:1/-1}.zsPackQuoteLine button{grid-column:1/-1}}

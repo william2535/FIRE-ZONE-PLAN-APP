@@ -1,0 +1,141 @@
+/* Zone Sketch screening engine: geometry estimates only, never a compliance result. */
+(function(root, factory){
+  const api=factory();
+  if(typeof module==='object' && module.exports) module.exports=api;
+  else root.ZoneSketchCoverage=api;
+})(typeof globalThis==='object'?globalThis:this,function(){
+  'use strict';
+  const EPS=1e-9, RAD=Math.PI/180, MAX_AXIS=48, MAX_CAMERAS=256, MAX_WALLS=4000, MAX_DETECTORS=256;
+  const finite=Number.isFinite;
+  const positive=n=>finite(n)&&n>0;
+  const list=v=>Array.isArray(v)?v:[];
+  const validPoint=p=>p&&finite(p.x)&&finite(p.y)&&p.x>=0&&p.x<=1&&p.y>=0&&p.y<=1;
+  const metricFloor=f=>f&&positive(f.width)&&positive(f.height)&&positive(f.metresPerPixel)&&finite(f.width*f.metresPerPixel)&&finite(f.height*f.metresPerPixel)?{w:f.width*f.metresPerPixel,h:f.height*f.metresPerPixel}:null;
+  const metric=(p,s)=>({x:p.x*s.w,y:p.y*s.h});
+  const normal=(p,s)=>({x:p.x/s.w,y:p.y/s.h});
+  const rect=a=>{
+    if(!validPoint(a)||!positive(a.width)||!positive(a.height)||a.x+a.width>1+EPS||a.y+a.height>1+EPS)return null;
+    return {x:a.x,y:a.y,width:Math.min(a.width,1-a.x),height:Math.min(a.height,1-a.y)};
+  };
+  const mid=a=>({x:a.x+a.width/2,y:a.y+a.height/2});
+  const result=(a,status,reason,extra={})=>({id:a?.id??null,label:a?.label??'',status,reason,point:validPoint(a)?rect(a)?mid(rect(a)):{x:a.x,y:a.y}:null,markers:[],...extra});
+  const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+  const cross=(a,b)=>a.x*b.y-a.y*b.x;
+  const diff=(a,b)=>({x:a.x-b.x,y:a.y-b.y});
+  function blocks(a,b,c,d){
+    const ray=diff(b,a), wall=diff(d,c), delta=diff(c,a), scale=Math.hypot(ray.x,ray.y)*Math.hypot(wall.x,wall.y);
+    if(!positive(scale))return false;
+    const denominator=cross(ray,wall);
+    if(Math.abs(denominator)<=scale*EPS){
+      if(Math.abs(cross(delta,ray))>EPS*Math.hypot(ray.x,ray.y)*Math.hypot(delta.x,delta.y))return false;
+      const project=q=>(q.x*ray.x+q.y*ray.y)/(ray.x**2+ray.y**2);
+      const cT=project(delta),dT=project(diff(d,a));
+      return Math.min(cT,dT)<1-EPS&&Math.max(cT,dT)>EPS;
+    }
+    const t=cross(delta,wall)/denominator, u=cross(delta,ray)/denominator;
+    // An origin on a wall (wall-mounted camera), or target on wall, is not itself an intervening wall.
+    return t>EPS&&t<1-EPS&&u>=-EPS&&u<=1+EPS;
+  }
+  function wallSegments(walls,s){
+    let incomplete=false;
+    const segments=[];
+    for(const w of list(walls)){
+      if(w?.kind&&w.kind!=='wall')continue; // Freehand ink is not a modelled obstruction.
+      const ps=Array.isArray(w?.points)?w.points:[w?.a,w?.b];
+      if(ps.length<2){incomplete=true;continue;}
+      for(let i=1;i<ps.length;i++){
+        if(!validPoint(ps[i-1])||!validPoint(ps[i])){incomplete=true;continue;}
+        if(segments.length===MAX_WALLS)return {segments,incomplete:true,limited:true};
+        segments.push([metric(ps[i-1],s),metric(ps[i],s)]);
+      }
+    }
+    return {segments,incomplete,limited:false};
+  }
+  function dimensions(a,s,maxAxis=MAX_AXIS,step=.5){
+    const nx=Math.max(1,Math.min(maxAxis,Math.ceil(a.width*s.w/step)));
+    const ny=Math.max(1,Math.min(maxAxis,Math.ceil(a.height*s.h/step)));
+    return {nx,ny,dx:a.width/nx,dy:a.height/ny};
+  }
+  function cameraViews(source,camera,target,walls){
+    const v=diff(target,source),r=Math.hypot(v.x,v.y),a=camera.rotation*RAD,half=camera.coverage.angle*RAD/2;
+    if(r<=EPS)return true;
+    const forward=v.x*Math.cos(a)+v.y*Math.sin(a),side=-v.x*Math.sin(a)+v.y*Math.cos(a);
+    if(forward<0||Math.abs(Math.atan2(side,forward))>half+EPS)return false;
+    if(camera.coverage.rounded===false ? forward>camera.coverage.reachM*Math.cos(half)+EPS : r>camera.coverage.reachM+EPS)return false;
+    return !walls.some(([p,q])=>blocks(source,target,p,q));
+  }
+  function checkCctv({areas=[],cameras=[],walls=[],floor}={}){
+    const s=metricFloor(floor), enabled=list(cameras).filter(c=>c?.coverage?.enabled===true);
+    const valid=c=>validPoint(c)&&finite(c.rotation)&&positive(c.coverage.reachM)&&positive(c.coverage.angle)&&c.coverage.angle<=170;
+    const prepared=s?enabled.slice(0,MAX_CAMERAS).filter(valid).map(c=>[metric(c,s),c]):[];
+    const missing=enabled.length!==prepared.length;
+    const occlusion=s?wallSegments(walls,s):{segments:[]};
+    return list(areas).map(a=>{
+      const box=rect(a), pointOnly=validPoint(a)&&a.width==null&&a.height==null;
+      if(!box&&!pointOnly)return result(a,'needs-review','Define a valid assessment point or rectangular area on the floor.');
+      if(!s)return result(a,'not-assessed','Calibrate this floor in metres before checking CCTV coverage.');
+      if(!enabled.length)return result(a,'not-assessed','No enabled camera coverage on this floor.');
+      if(!prepared.length)return result(a,'needs-review','Set a measured range, horizontal view angle and direction for the planned cameras.');
+      if(occlusion.limited)return result(a,'needs-review','The plan has too many wall segments for this screening tool.');
+      const points=[];
+      if(pointOnly)points.push({x:a.x,y:a.y});
+      else {
+        const effort=Math.max(1,prepared.length*Math.max(1,occlusion.segments.length));
+        const cap=Math.min(MAX_AXIS,Math.max(2,Math.floor(Math.sqrt(2500000/effort))));
+        const {nx,ny,dx,dy}=dimensions(box,s,cap);
+        for(let x=0;x<=nx;x++)for(let y=0;y<=ny;y++)points.push({x:box.x+x*dx,y:box.y+y*dy});
+      }
+      const markers=[];
+      let covered=0;
+      for(const p of points){
+        const at=metric(p,s);
+        if(prepared.some(([c,d])=>cameraViews(c,d,at,occlusion.segments)))covered++;
+        else if(markers.length<24)markers.push(p);
+      }
+      const extra={sampleCount:points.length,coveredCount:covered,markers,...(markers.length?{point:markers[0]}:{})};
+      if(missing||occlusion.incomplete)return result(a,'needs-review','Some enabled cameras or wall lines could not be assessed. Review before relying on this estimate.',extra);
+      if(markers.length)return result(a,'potential-gap','One or more sampled points fall outside the modelled camera views or behind traced walls.',extra);
+      return result(a,'geometry-only','Sampled points are inside at least one modelled 2D view. Verify real visibility, mounting, lighting and image detail on site.',extra);
+    });
+  }
+  function checkFire({areas=[],detectors=[],floor,profile}={}){
+    const s=metricFloor(floor);
+    return list(areas).map(a=>{
+      const box=rect(a), kind=a?.detectorType;
+      if(a?.required!==true)return result(a,'not-assessed','This area has not been marked for detector-layout screening.');
+      if(!box||a.flat!==true||a.unobstructed!==true)return result(a,'needs-review','Only confirmed rectangular, flat, unobstructed ceilings can be screened.');
+      if(!s)return result(a,'not-assessed','Calibrate this floor in metres before checking detector layout.');
+      if(!positive(a.ceilingHeightM))return result(a,'needs-review','Confirm the ceiling height for this area.');
+      if(kind!=='smoke'&&kind!=='heat')return result(a,'needs-review','Select a supported point smoke or heat detector design.');
+      const criteria=profile?.[kind];
+      if(typeof profile?.edition!=='string'||!profile.edition.trim()||!positive(criteria?.maxDistanceM)||!positive(criteria?.maxHeightM))return result(a,'needs-review','Record the verified standard edition and engineer-selected distance and height limits for this detector type.');
+      const meta={edition:profile.edition.trim(),maxDistanceM:criteria.maxDistanceM,maxHeightM:criteria.maxHeightM};
+      if(a.ceilingHeightM>criteria.maxHeightM)return result(a,'needs-review','Ceiling height is outside the entered screening limit.',meta);
+      const right=box.x+box.width,bottom=box.y+box.height;
+      const matches=list(detectors).filter(d=>d?.type===kind);
+      if(matches.length>MAX_DETECTORS)return result(a,'needs-review','Too many detectors for this floor screening; review separately.',meta);
+      const centres=matches.filter(d=>validPoint(d)&&d.x>box.x+EPS&&d.x<right-EPS&&d.y>box.y+EPS&&d.y<bottom-EPS).map(d=>metric(d,s));
+      if(!centres.length){
+        const uncertain=matches.some(d=>!validPoint(d)||d.x>=box.x-EPS&&d.x<=right+EPS&&d.y>=box.y-EPS&&d.y<=bottom+EPS);
+        return result(a,uncertain?'needs-review':'potential-gap',uncertain?'Confirm which room the detector belongs in and check wall clearances.':'No matching point detector is mapped inside this room.',meta);
+      }
+      const {nx,ny,dx,dy}=dimensions(box,s,MAX_AXIS,Math.min(.5,criteria.maxDistanceM/4)), limit=criteria.maxDistanceM;
+      const markers=[];
+      let uncertain=false;
+      for(let x=0;x<nx;x++)for(let y=0;y<ny;y++){
+        const bounds={x:box.x+x*dx,y:box.y+y*dy,width:dx,height:dy};
+        const samples=[{x:bounds.x,y:bounds.y},{x:bounds.x+dx,y:bounds.y},{x:bounds.x,y:bounds.y+dy},{x:bounds.x+dx,y:bounds.y+dy},mid(bounds)].map(p=>metric(p,s));
+        // A cell is wholly within the radius if one detector covers all four corners
+        // (a disk is convex). Sample hits alone do not demonstrate coverage.
+        if(centres.some(c=>samples.slice(0,4).every(p=>distance(c,p)<=limit-EPS)))continue;
+        const miss=samples.find(p=>centres.every(c=>distance(c,p)>limit+EPS));
+        if(miss&&markers.length<24)markers.push(normal(miss,s));
+        uncertain=true;
+      }
+      if(markers.length)return result(a,'potential-gap','At least one point exceeds the entered distance to all matching detectors in this room. Review the design.',{...meta,markers,point:markers[0]});
+      if(uncertain)return result(a,'needs-review','Some cells lie close to overlapping range boundaries; this screen cannot confirm their full geometry.',meta);
+      return result(a,'geometry-only','No gap found against the entered distance and height limits. Detector siting, wall clearances and the full design still require engineer review.',meta);
+    });
+  }
+  return Object.freeze({checkCctv,checkFire});
+});
