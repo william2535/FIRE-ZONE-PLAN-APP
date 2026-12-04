@@ -4,7 +4,7 @@ const {openHeader}=require('./header-navigation.cjs');
 const server=http.createServer((req,res)=>{try{const file=(req.url||'/').split('?')[0].slice(1)||'index.html';res.end(fs.readFileSync(file))}catch{res.statusCode=404;res.end()}}).listen(0,'127.0.0.1');
 (async()=>{
  await new Promise(r=>server.once('listening',r));
- const browser=await(process.env.BROWSER==='webkit'?webkit:chromium).launch();
+ const browser=await(process.env.BROWSER==='webkit'?webkit:chromium).launch(process.env.CHROMIUM&&process.env.BROWSER!=='webkit'?{executablePath:process.env.CHROMIUM}:{});
  try{
   const page=await browser.newPage({viewport:{width:390,height:844},hasTouch:true});
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
@@ -25,6 +25,29 @@ const server=http.createServer((req,res)=>{try{const file=(req.url||'/').split('
     assert(await page.locator('#floorBar').isVisible());
     assert(await page.locator('#shareBtn').isVisible());
     const expanded=await page.locator('#canvas').boundingBox();
+    const more=page.locator('#surveyMoreBtn'),redo=page.locator('#surveyRedo');
+    if(width<=600){
+     const top=await page.locator('#topBar').boundingBox();
+     const floor=await page.locator('#floorBar').boundingBox();
+     const tools=await page.locator('#surveyTools').boundingBox();
+     assert(top.height<=116,JSON.stringify({width,top}));
+     assert(floor.height<=54,JSON.stringify({width,floor}));
+     assert(tools.height<=62,JSON.stringify({width,tools}));
+     assert(await more.isVisible());assert(!await redo.isVisible());
+     assert.deepEqual(await page.locator('#surveyTools button:visible').evaluateAll(els=>els.map(el=>el.id).sort()),['surveyDevice','surveyMoreBtn','surveySelect','surveyUndo']);
+     for(const id of ['surveyModeBtn','circuitModeBtn','projectMenuBtn','shareBtn']){
+      const r=await page.locator('#'+id).boundingBox();
+      assert(r.height>=44&&r.x>=0&&r.x+r.width<=width);
+     }
+     await more.tap();assert.equal(await more.getAttribute('aria-expanded'),'true');
+     const move=page.locator('#surveyMove');
+     assert(await redo.isVisible());assert(await page.locator('#surveyDelete').isVisible());
+     const was=await move.getAttribute('aria-pressed');await move.tap();assert.notEqual(await move.getAttribute('aria-pressed'),was);
+     await move.tap();assert.equal(await move.getAttribute('aria-pressed'),was);
+     await more.tap();assert.equal(await more.getAttribute('aria-expanded'),'false');assert(!await redo.isVisible());
+    }else{
+     assert(!await more.isVisible());assert(await redo.isVisible());
+    }
     const toggle=page.locator('#topCollapseBtn');
     const target=await toggle.boundingBox();
     assert(target.width>=44&&target.height>=44&&target.x>=0&&target.x+target.width<=width+1);

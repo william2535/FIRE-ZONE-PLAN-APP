@@ -1,6 +1,6 @@
 const fs=require('node:fs'),http=require('node:http'),assert=require('node:assert/strict');
 const {chromium}=require('playwright');
-const {openHeader}=require('./header-navigation.cjs');
+const {openHeader,revealSurveyTool}=require('./header-navigation.cjs');
 const entry=process.env.ZONE_ENTRY||'index.html';
 const source=fs.readFileSync(entry,'utf8');
 const marker="document.querySelector('.app').inert=true;\nensureUiState();";
@@ -483,7 +483,7 @@ const server=http.createServer((req,res)=>{
    await tap({x:.5,y:.10});assert.equal((await floorWindow()).length,1);
    await page.locator('#surveyUndo').click();assert.equal((await floorWindow()).length,0);
    assert.deepEqual(await page.evaluate(()=>packProbe.get().walls.map(w=>w.points)),[wall.points]);
-   await page.locator('#surveyRedo').click();assert.deepEqual(await floorWindow(),windows);
+   await (await revealSurveyTool(page,'#surveyRedo')).click();assert.deepEqual(await floorWindow(),windows);
   }
   await page.setViewportSize({width:1100,height:800});
   await page.evaluate(()=>{
