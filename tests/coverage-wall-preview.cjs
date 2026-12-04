@@ -4,20 +4,21 @@ const source=fs.readFileSync(process.env.ZONE_ENTRY||'index.html','utf8');
 const marker="document.querySelector('.app').inert=true;\nensureUiState();";
 assert(source.includes(marker));
 const hook=`window.overlayProbe={
- async start(type,walls,hasDoor,trim=false){
+ async start(type,walls,hasDoor,trim=false,other=null,guides={smoke:true}){
   const p=fresh();p.site='Coverage preview test';p.systemType=type;
   p.image=blankImage(1000,800);p.isBlank=true;
   p.scaleCalibration={a:{x:.1,y:.1},b:{x:.6,y:.1},metres:20};
   p.walls=walls;
   p.doors=hasDoor?[{id:'door',a:{x:.5,y:.4},b:{x:.5,y:.6}}]:[];
-  p.coverageSettings={radiusGuides:{smoke:true}};
+  p.coverageSettings={radiusGuides:guides};
   p.symbols=type==='fire'?[{id:'d',scope:'survey',type:'smoke',x:.4,y:.5}]:
   [{id:'c',scope:'survey',type:'cctvFixed',x:.4,y:.5,rotation:0,coverage:{enabled:true,angle:95,reachM:8,rounded:!trim,...(trim?{corners:[{angle:-47.5,fraction:.5},{angle:47.5,fraction:1}]}:{})}}];
+  if(other)p.symbols.push({id:'d2',scope:'survey',type:other,x:.58,y:.5});
   await activateProject('overlay-'+type,p);
   document.querySelector('#projectsHome').hidden=true;document.querySelector('.app').inert=false;
-  setSurveyMode(true);draw();
+  setSurveyMode(true);draw();await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
  },
- pixel(q){const p=screenPoint(q);return Array.from(ctx.getImageData(Math.round(p.x),Math.round(p.y),1,1).data)},
+ pixel(q){const p=screenPoint(q),m=ctx.getTransform();return Array.from(ctx.getImageData(Math.round(p.x*m.a),Math.round(p.y*m.d),1,1).data)},
  async exportPixel(q){
   const p=clone(),floor=p.floors.find(f=>f.id===p.activeFloor);
   const output=await renderModeFloorCanvas(floor,1000,'survey',1,p);
@@ -33,7 +34,7 @@ const server=http.createServer((req,res)=>{
  await new Promise(resolve=>server.once('listening',resolve));
  const browser=await chromium.launch(process.env.CHROMIUM?{executablePath:process.env.CHROMIUM}:{});
  try{
-  const page=await browser.newPage({viewport:{width:390,height:844},hasTouch:true,reducedMotion:'reduce'}),errors=[];
+  const page=await browser.newPage({viewport:{width:390,height:844},hasTouch:true,deviceScaleFactor:2,reducedMotion:'reduce'}),errors=[];
   page.on('pageerror',error=>errors.push(error.message));
   await page.goto('http://127.0.0.1:'+server.address().port);
   await page.locator('#zsSplash').waitFor({state:'detached'});
@@ -47,17 +48,19 @@ const server=http.createServer((req,res)=>{
    return page.evaluate(points=>points.map(overlayProbe.pixel),samples)
   };
   const blue=p=>p[2]-p[0]>12;
+  const green=p=>p[1]-p[0]>13&&p[1]-p[2]>7;
   for(const type of ['fire','cctv']){
+   const covered=type==='fire'?green:blue;
    let result=await read(type,[]);
-   assert(blue(result[0])&&blue(result[1]),JSON.stringify(result));
+   assert(covered(result[0])&&covered(result[1]),JSON.stringify(result));
    result=await read(type,[solid]);
-   assert(blue(result[0])&&!blue(result[1]),type+' must clip behind a solid wall: '+JSON.stringify(result));
+   assert(covered(result[0])&&!covered(result[1]),type+' must clip behind a solid wall: '+JSON.stringify(result));
    result=await read(type,[{...solid,points:solid.points.slice().reverse()}]);
-   assert(blue(result[0])&&!blue(result[1]),type+' must not depend on wall direction');
+   assert(covered(result[0])&&!covered(result[1]),type+' must not depend on wall direction');
    result=await read(type,[{...solid,kind:'pen'}]);
-   assert(blue(result[1]),type+' should not treat freehand ink as a wall');
+   assert(covered(result[1]),type+' should not treat freehand ink as a wall');
    result=await read(type,opening,true);
-   assert.equal(blue(result[1]),type==='cctv',type+' door handling');
+   assert.equal(covered(result[1]),type==='cctv',type+' door handling');
   }
   const diagonal=wall({x:.51,y:.26},{x:.45,y:.72});
   const rotated=await read('cctv',[diagonal],false,true);
@@ -65,7 +68,23 @@ const server=http.createServer((req,res)=>{
   await read('cctv',[solid]);
   const output=await page.evaluate(async points=>Promise.all(points.slice(0,2).map(overlayProbe.exportPixel)),samples);
   assert(blue(output[0])&&!blue(output[1]),'CCTV survey exports must match wall clipping: '+JSON.stringify(output));
+  const overlapPoints=[.388,.393,.397,.401,.407,.448,.452,.458,.48,.5,.66].map(x=>({x,y:.449}));
+  const fire=async(walls,other,guides)=>{
+   await page.evaluate(args=>overlayProbe.start(...args),['fire',walls,false,false,other,guides]);
+   return page.evaluate(points=>points.map(overlayProbe.pixel),overlapPoints)
+  };
+  for(const walls of [[],[wall({x:.8,y:.2},{x:.8,y:.8})]]){
+   const single=await fire(walls,null,{smoke:true});
+   assert(single.slice(0,-1).every(green)&&!green(single.at(-1)));
+   for(const other of ['smoke','heat']){
+    const both=await fire(walls,other,{smoke:true,heat:other==='heat'});
+    assert.deepEqual(both.slice(0,-1),single.slice(0,-1),'No seams or darker overlaps anywhere in the previously covered area');
+    assert(green(both.at(-1)),'The second detector adds green coverage outside the first');
+   }
+   const off=await fire(walls,'heat',{smoke:false,heat:false});
+   assert(off.every(p=>!green(p)),'Turning the guides off removes the fill');
+  }
   assert.deepEqual(errors,[]);
-  console.log('PASS phone canvas wall clipping, both wall directions, fire doorway boundary, CCTV opening, ink and trimmed camera');
+  console.log('PASS high-DPI phone preview: even green smoke and heat union, independent toggles, wall clipping and unchanged CCTV export');
  }finally{await browser.close();server.close()}
 })().catch(error=>{console.error(error);server.close();process.exitCode=1});

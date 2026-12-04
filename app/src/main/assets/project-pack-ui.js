@@ -5,8 +5,8 @@ const Pack=globalThis.ZoneSketchPack,Coverage=globalThis.ZoneSketchCoverage;
 const p=$('zsPackDialog'), body=$('zsPackBody'), status=$('zsPackStatus'), bar=$('zsPackDrawBar');
 const profile={edition:'BS 5839-1:2025',smoke:{maxDistanceM:7.5,maxHeightM:10.5},heat:{maxDistanceM:5.3,maxHeightM:7.5}};
 const detectorGuides=[
- {type:'smoke',name:'Smoke',stroke:'#1769aa',fill:'#1f83ce17',dash:[]},
- {type:'heat',name:'Heat',stroke:'#a6510c',fill:'#ee8c2a1b',dash:[7,4]},
+ {type:'smoke',name:'Smoke'},
+ {type:'heat',name:'Heat'},
 ];
 let coverageReview=null,handoverChoice=null,targetWidths=null,targetTap=null;
 const statusLabels={'potential-gap':'Potential gap','needs-review':'Needs review','not-assessed':'Not assessed','geometry-only':'No gaps found in this geometry check'};
@@ -250,7 +250,7 @@ function radiusHint(container,getDevices=radiusDevices){
  const active=detectorGuides.filter(g=>radiusActive(g.type));
  let text='Spacing guides stop at traced walls and drawn doors, windows and shutters. Not a compliance check.';
  if(active.length){
-  if(state.layers?.symbols===false)text='Symbols are hidden. Turn on Symbols to see rings.';
+  if(state.layers?.symbols===false)text='Symbols are hidden. Turn on Symbols to see coverage.';
   else{
    const {visible,eligible}=getDevices();
    const missing=active.filter(g=>!eligible.some(o=>o.type===g.type));
@@ -351,36 +351,52 @@ function detectorGuideControls(){
  const panel=add(body,'section',undefined,'zsPackRadius');
  add(panel,'h3','Detector radius guides');mountRadius(panel);
 }
+let detectorFillCanvas=null;
 function drawDetectorGuides(ctx,map,getDevices){
  if(!img||state.systemType!=='fire'||state.layers?.symbols===false)return;
  const guides=state.coverageSettings?.radiusGuides;
  if(!detectorGuides.some(g=>guides?.[g.type]===true))return;
  const cal=planScaleCalibration(),v=transform();
  if(!cal||!Number.isFinite(v.s)||v.s<=0)return;
- const top=map({x:0,y:0}),bottom=map({x:1,y:1});
  const plotted=getDevices().eligible;
  if(!plotted.length)return;
- const walls=coverageOverlayWalls(state,map,true);
- ctx.save();
- ctx.beginPath();ctx.rect(top.x,top.y,bottom.x-top.x,bottom.y-top.y);ctx.clip();
- for(const g of detectorGuides){
-  if(guides[g.type]!==true)continue;
-  const radius=profile[g.type].maxDistanceM*cal.pixelsPerMetre*v.s;
+ const circles=[];
+ for(const d of plotted){
+  const radius=profile[d.type].maxDistanceM*cal.pixelsPerMetre*v.s;
   if(!Number.isFinite(radius)||radius<=0)continue;
-  ctx.lineWidth=1.5;ctx.strokeStyle=g.stroke;ctx.fillStyle=g.fill;ctx.setLineDash(g.dash);
-  ctx.beginPath();let hasArc=false;
-  for(const d of plotted){
-   if(d.type!==g.type)continue;
-   const center=map(d);
-   if(center.x+radius<0||center.y+radius<0||center.x-radius>canvas.clientWidth||center.y-radius>canvas.clientHeight)continue;
-   if(walls.length){
-    ctx.save();clipCoverageAtWalls(ctx,center,radius,walls);
-    ctx.beginPath();ctx.arc(center.x,center.y,radius,0,Math.PI*2);ctx.fill();ctx.stroke();ctx.restore();
-   }else{ctx.moveTo(center.x+radius,center.y);ctx.arc(center.x,center.y,radius,0,Math.PI*2);hasArc=true;}
-  }
-  if(hasArc){ctx.fill();ctx.stroke()}
+  const center=map(d);
+  if(center.x+radius<0||center.y+radius<0||center.x-radius>canvas.clientWidth||center.y-radius>canvas.clientHeight)continue;
+  circles.push({center,radius});
  }
- ctx.restore();
+ if(!circles.length)return;
+ // Union all guides at full opacity offscreen, then tint the plan once. Overlap adds no shading or outline.
+ const fill=detectorFillCanvas??=document.createElement('canvas');
+ const {width,height}=ctx.canvas;
+ if(fill.width!==width)fill.width=width;
+ if(fill.height!==height)fill.height=height;
+ const mask=fill.getContext('2d');
+ if(!mask)return;
+ mask.setTransform(1,0,0,1,0,0);mask.clearRect(0,0,width,height);
+ mask.setTransform(ctx.getTransform());
+ mask.save();
+ const top=map({x:0,y:0}),bottom=map({x:1,y:1}),walls=coverageOverlayWalls(state,map,true);
+ mask.beginPath();mask.rect(top.x,top.y,bottom.x-top.x,bottom.y-top.y);mask.clip();
+ mask.fillStyle='#168746';
+ if(walls.length){
+  for(const {center,radius} of circles){
+   mask.save();clipCoverageAtWalls(mask,center,radius,walls);
+   mask.beginPath();mask.arc(center.x,center.y,radius,0,Math.PI*2);mask.fill();mask.restore();
+  }
+ }else{
+  mask.beginPath();
+  for(const {center,radius} of circles){
+   mask.moveTo(center.x+radius,center.y);mask.arc(center.x,center.y,radius,0,Math.PI*2);
+  }
+  mask.fill();
+ }
+ mask.restore();
+ ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=.19;
+ ctx.drawImage(fill,0,0);ctx.restore();
 }
 function imageDetailControls(){
  const panel=add(body,'details',undefined,'zsPackCard');
