@@ -3863,29 +3863,46 @@ function specView(){
  });
 }
 function quoteView(){
- const data=pack(),root=add(body,'div'),ctrls=group(body);
- note('Review the quantities and set customer rates in GBP. VAT is not calculated or included. Add labour as a separate line; cable lengths are drawing estimates.');
+ const data=pack();
+ note('Set customer rates in GBP. Add labour as a separate line; cable lengths are drawing estimates.');
+ const root=add(body,'div'),summary=add(body,'p',undefined,'zsPackNote'),ctrls=group(body);
+ summary.dataset.quoteSummary='true';summary.setAttribute('aria-live','polite');summary.setAttribute('aria-atomic','true');
  const editor=[];
  const readRows=()=>editor.map(({id,d,u,q,r})=>[id,d.value,u.value,q.value,r.value]);
  let markSaved;
  const addLine=(line)=>{
   const card=add(root,'div',undefined,'zsPackQuoteLine');
-  const d=field(card,'Description',line.description,{max:160}), u=field(card,'Unit',line.unit,{max:20}), q=field(card,'Quantity',line.quantity,{type:'number',step:'0.01'});
+  const d=field(card,'Description',line.description,{max:160}), u=field(card,'Unit',line.unit,{max:20}), q=field(card,'Quantity',line.quantity,{type:'number',step:'0.001'});
   const r=field(card,'Customer rate (£)',line.ratePence===null?'':(line.ratePence/100).toFixed(2),{type:'number',step:'0.01'});
   const record={card,id:line.id,d,u,q,r};editor.push(record);
-  action(card,'Remove line',()=>{editor.splice(editor.indexOf(record),1);card.remove()});
+  action(card,'Remove line',()=>{editor.splice(editor.indexOf(record),1);card.remove();refreshTotal()});
  };
- const draftRows=()=>editor.map(({id,d,u,q,r})=>{
+ const readLine=({id,d,u,q,r})=>{
   if(!d.value.trim()||!q.value.trim()||!r.value.trim())throw Error('Fill in a description, quantity and customer rate for each quote line (zero is allowed).');
   const quantity=Number(q.value),ratePence=Pack.pence(r.value);
-  if(!Number.isFinite(quantity)||quantity<0||quantity>1000000||ratePence===null||!Number.isSafeInteger(ratePence))throw Error('Check the quote quantities and rates.');
+  if(!Number.isFinite(quantity)||quantity<0||quantity>1000000||!q.validity.valid)throw Error('Enter a quantity from 0 to 1,000,000 with up to three decimal places.');
   return{id,description:d.value.trim(),unit:u.value.trim()||'each',quantity,ratePence};
- });
- const saved=async()=>{const next=pack(),values=readRows();next.quote.lines=draftRows();await savedPack(next);markSaved([values,'']);return next};
+ };
+ function refreshTotal(){
+  let message='No quote lines yet.';
+  if(editor.length){
+   const ready=[];
+   for(const entry of editor){try{ready.push(readLine(entry))}catch{}}
+   const missing=editor.length-ready.length;
+   try{
+    const total=money(Pack.quoteTotal(ready));
+    message=missing?(ready.length?'Priced subtotal: '+total+' excl. VAT · ':'')+missing+(missing===1?' line needs details or a valid price.':' lines need details or valid prices.'):
+     'Quote total: '+total+' excl. VAT.';
+   }catch(e){message=e.message}
+  }
+  if(summary.textContent!==message)summary.textContent=message;
+ }
+ root.addEventListener('input',refreshTotal);
+ const saved=async()=>{const next=pack(),values=readRows();next.quote.lines=editor.map(readLine);Pack.quoteTotal(next.quote.lines);await savedPack(next);markSaved([values,'']);return next};
  const quotePdf=async(lines,s,title,rev)=>exportPdf(title,[...docHeader(s),'Quote revision: '+rev,'GBP · VAT not included',...lines.map(l=>l.description+' · '+l.quantity+' '+l.unit+' at '+money(l.ratePence)),'Total excluding VAT: '+money(Pack.quoteTotal(lines))],'quote-'+escFile(rev));
- data.quote.lines.forEach(addLine);
- action(ctrls,'Add survey quantities',async()=>{const s=await takeSnapshot();for(const l of Pack.quoteSeeds(s))if(!editor.some(e=>e.d.value.toLowerCase()===l.description.toLowerCase()&&e.u.value===l.unit))addLine({...l,ratePence:null});status.textContent='Review your quantities and fill in the rates.'});
- action(ctrls,'Add line',()=>addLine({id:uid(),description:'',unit:'each',quantity:1,ratePence:null}));
+ data.quote.lines.forEach(addLine);refreshTotal();
+ action(ctrls,'Add survey quantities',async()=>{const s=await takeSnapshot();for(const l of Pack.quoteSeeds(s))if(!editor.some(e=>e.d.value.toLowerCase()===l.description.toLowerCase()&&e.u.value===l.unit))addLine({...l,ratePence:null});refreshTotal();status.textContent='Review your quantities and fill in the rates.'});
+ action(ctrls,'Add line',()=>{addLine({id:uid(),description:'',unit:'each',quantity:1,ratePence:null});refreshTotal()});
  action(ctrls,'Save quote draft',async()=>{const next=await saved();status.textContent='Draft saved · '+money(Pack.quoteTotal(next.quote.lines))});
  action(ctrls,'Export draft PDF',async()=>{const next=await saved();await quotePdf(next.quote.lines,await takeSnapshot(),'Draft quote','draft')});
  const rev=field(body,'Accepted quote revision','',{max:40});
