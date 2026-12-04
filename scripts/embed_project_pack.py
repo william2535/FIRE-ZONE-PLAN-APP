@@ -38,12 +38,12 @@ issuednew = 'delete project.issuedAsFits;const baseline=project.projectPack?.app
 if issuednew not in s:
     assert s.count(issued) == 1
     s = s.replace(issued,issuednew)
-style = (assets/'project-pack.css').read_text()
+style = '\n'.join((assets / name).read_text() for name in ('project-pack.css','cctv-network-builder.css'))
 html = """<dialog id="zsPackDialog" aria-labelledby="zsPackTitle"><header><h2 id="zsPackTitle">Project Pack</h2><button type="button" id="zsPackClose">Close</button></header>
 <nav aria-label="Project Pack sections"><button type="button" data-zs-pack-tab="spec">Specification</button><button type="button" data-zs-pack-tab="quote">Quote</button><button type="button" data-zs-pack-tab="coverage">Coverage</button><button type="button" data-zs-pack-tab="fit">As-Fit</button><button type="button" data-zs-pack-tab="jobs">Jobs / certificates</button><button type="button" data-zs-pack-tab="help">Help &amp; feedback</button></nav>
 <div id="zsPackBody"></div><p id="zsPackStatus" role="status"></p></dialog>
 <div id="zsPackDrawBar" hidden><span id="zsPackDrawHint" role="status"></span><button type="button" id="zsPackCancelArea">Cancel</button></div>"""
-code = '\n'.join((assets / name).read_text() for name in ('project-pack-core.js','coverage-check-core.js','project-pack-ui.js'))
+code = '\n'.join((assets / name).read_text() for name in ('project-pack-core.js','coverage-check-core.js','project-pack-ui.js','cctv-network-builder.js'))
 assert '</script' not in code.lower()
 s = s.replace('</head>','<!-- zone-pack-css:begin --><style>\n'+style+'</style><!-- zone-pack-css:end --></head>',1)
 canvas_label = '<h4>Canvas</h4>'

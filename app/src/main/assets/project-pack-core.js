@@ -27,7 +27,7 @@
   };
   const identity=(floorId,kind,id)=>JSON.stringify([floorId,kind,id]);
   const position=item=>finite(item?.x,0,1)&&finite(item?.y,0,1)?{x:item.x,y:item.y}:null;
-  const pathFingerprint=(item,kind,data)=>{
+  const pathFingerprint=(item,kind,data,physical)=>{
     const ids=kind==='circuits'?[item.panelId,item.startRef?.id,item.returnRef?.id,...array(item.deviceIds)]:
       kind==='connections'?[item.sourceId,item.targetId]:[];
     const items=[...array(data.symbols),...array(data.doors),...array(data.cableJoints)];
@@ -36,7 +36,7 @@
       return [id,position(endpoint),position(endpoint?.a),position(endpoint?.b)];
     });
     const route=kind==='circuits'?[item.bounds,array(item.legs).map(leg=>[leg.from,leg.to,array(leg.points).map(position)])]:
-      kind==='connections'?[item.metadata?.elbow,array(item.route).map(position)]:
+      kind==='connections'?(physical?['traced',array(physical).map(position)]:[item.metadata?.elbow,array(item.route).map(position)]):
       array(item.points).map(position);
     return JSON.stringify([endpoints,route]);
   };
@@ -94,6 +94,7 @@
     const isSurvey=typeof opts.isSurvey==='function'?opts.isSurvey:item=>item.scope!=='plan';
     const deviceLabel=typeof opts.deviceLabel==='function'?opts.deviceLabel:item=>item.type;
     const routeLength=typeof opts.routeLength==='function'?opts.routeLength:()=>null;
+    const physicalRoute=typeof opts.physicalRoute==='function'?opts.physicalRoute:()=>null;
     for(const floor of array(project.floors)){
       const fid=str(floor?.id,120),name=str(floor?.name,120)||'Unnamed floor',d=floor?.data;
       if(!fid||!d||floors.some(f=>f.id===fid))continue;
@@ -115,6 +116,7 @@
       }
       for(const kind of KINDS){
         for(const item of array(d[kind])){
+          if(kind==='circuits'&&item?.cctvLinkId)continue; // Route geometry belongs to its logical CCTV connection record.
           const id=str(item?.id,120);
           if(!id)continue;
           const key=identity(fid,kind,id);
@@ -125,7 +127,7 @@
           const measured=complete?routeLength(item,kind,floor):null;
           routes.push({
             id,key,floorId:fid,floor:name,kind,state,complete,
-            pathFingerprint:pathFingerprint(item,kind,d),
+            pathFingerprint:pathFingerprint(item,kind,d,kind==='connections'&&item.systemType==='cctv'?physicalRoute(item,d):null),
             label:str(item.name||item.metadata?.name||item.reference||'',140)||({circuits:'Circuit',connections:'Connection',existingCables:'Existing cable'}[kind]),
             lengthM:finite(measured,0.001,1000000)?Math.round(measured*1000)/1000:null,
             note:str(item.recordState?.note,1000)

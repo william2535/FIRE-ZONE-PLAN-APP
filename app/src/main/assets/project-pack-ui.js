@@ -40,6 +40,7 @@ async function takeSnapshot(project=state){
  const snapshot=Pack.snapshot(project,{
   deviceLabel:o=>symbolNames[o.type]||SYSTEM_SYMBOLS[o.type]?.name||o.type,
   isSurvey:o=>symbolScope(o)==='survey',
+  physicalRoute:(item,data)=>cbCctvPath(item,data),
   routeLength:(item,kind,f)=>{
    const dimsForFloor=dims.get(f.id);if(!dimsForFloor)return null;
    const [w,h]=dimsForFloor,d=f.data;const cal=planScaleCalibration(d,w,h);
@@ -50,7 +51,7 @@ async function takeSnapshot(project=state){
     return values.length&&values.every(Number.isFinite)?values.reduce((a,b)=>a+b,0):null;
    }
    // A default connection diagram is not a measured cable run.
-   if(kind==='connections'&&item.route?.length)return distance(connectionPath(item,d));
+   if(kind==='connections'){const traced=item.systemType==='cctv'?cbCctvPath(item,d):null;return traced?distance(traced):item.route?.length?distance(connectionPath(item,d)):null;}
    return null;
   }
  });
