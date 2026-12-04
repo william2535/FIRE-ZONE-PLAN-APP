@@ -235,7 +235,47 @@ const server=http.createServer((req,res)=>{
   await body.getByRole('checkbox',{name:/Enclosed rectangular room/}).check();
   await body.getByLabel('Ceiling height (m)').fill('2.8');
   await body.getByLabel('Required detector type').selectOption('smoke');
-  await b('Save area').click();await body.getByText(/Main office · No gaps found/).waitFor();
+  await b('Save area').click();
+  const mainOffice=body.getByText(/Main office · No gaps found/);
+  await mainOffice.waitFor();
+  await b('Needs attention · 0').click();
+  assert.equal(await b('Needs attention · 0').getAttribute('aria-pressed'),'true');
+  assert.equal(await mainOffice.isVisible(),false);
+  await body.getByText(/No potential gaps or unchecked results/).waitFor();
+  await b('Needs attention · 0').click();
+  assert.equal(await mainOffice.isVisible(),true);
+  await page.evaluate(()=>packProbe.change(s=>{
+   const room=s.coverageAreas[0];
+   s.coverageAreas.push(
+    {...room,id:'gap-fixture',label:'Rear store',x:.45,y:.88,width:.2,height:.08},
+    {...room,id:'unchecked-fixture',label:'Unmarked for assessment',required:false},
+    {...room,id:'stale-fixture',label:'Old plan room',key:'previous geometry'}
+   );
+  }));
+  await tab('Coverage');
+  const needs=b('Needs attention · 3');
+  await needs.click();
+  await body.getByText('Showing 3 of 4 marked areas. PDF includes all marked areas.',{exact:true}).waitFor();
+  for(const label of [/Rear store · Potential gap/,/Unmarked for assessment · Not assessed/,/Old plan room · Needs review/]){
+   assert.equal(await body.getByText(label).isVisible(),true);
+  }
+  assert.equal(await mainOffice.isVisible(),false);
+  await page.evaluate(()=>{
+   window.coveragePdfText=[];
+   const original=CanvasRenderingContext2D.prototype.fillText;
+   CanvasRenderingContext2D.prototype.fillText=function(text,...args){window.coveragePdfText.push(String(text));return original.call(this,text,...args)};
+   window.restorePdfText=()=>{CanvasRenderingContext2D.prototype.fillText=original};
+  });
+  await clear();await b('Export floor coverage PDF').click();await page.waitForFunction(()=>window.shared?.mime==='application/pdf');
+  const pdfText=await page.evaluate(()=>{window.restorePdfText();return window.coveragePdfText});
+  assert(pdfText.some(line=>line.includes('Main office'))&&pdfText.some(line=>line.includes('Rear store'))&&pdfText.some(line=>line.includes('Old plan room')));
+  await page.evaluate(id=>packProbe.showFloor(id),'radius-upper');await tab('Coverage');
+  await body.getByText(/No marked areas/).waitFor();
+  await page.evaluate(id=>packProbe.showFloor(id),previous);await tab('Coverage');
+  assert.equal(await needs.getAttribute('aria-pressed'),'false');
+  assert.equal(await mainOffice.isVisible(),true);
+  await page.evaluate(()=>packProbe.change(s=>{s.coverageAreas=s.coverageAreas.filter(a=>!a.id.endsWith('-fixture'))}));
+  await tab('Coverage');
   await b('Show on plan').click();await pack.waitFor({state:'hidden'});
   await open();await tab('Coverage');
   await page.evaluate(()=>packProbe.change(s=>s.symbols[0].x=.8));

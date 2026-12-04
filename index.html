@@ -3775,6 +3775,7 @@ const detectorGuides=[
  {type:'smoke',name:'Smoke',stroke:'#1769aa',fill:'#1f83ce17',dash:[]},
  {type:'heat',name:'Heat',stroke:'#a6510c',fill:'#ee8c2a1b',dash:[7,4]},
 ];
+let coverageReview=null;
 const statusLabels={'potential-gap':'Potential gap','needs-review':'Needs review','not-assessed':'Not assessed','geometry-only':'No gaps found in this geometry check'};
 let tab='spec',draft=null,focusArea=null,overlay=false,returnFocus=null,coverageCache=null,draftChanged=null;
 const node=(tag,value,cls)=>{const e=document.createElement(tag);if(value!==undefined)e.textContent=value;if(cls)e.className=cls;return e};
@@ -4142,10 +4143,18 @@ function coverageView(){
  action(buttons,'Mark assessment area',()=>startArea());
  action(buttons,overlay?'Hide overlay':'Show overlay',()=>{overlay=!overlay;render();draw()});
  const checks=checkCoverage();
+ if(coverageReview?.project!==currentProject||coverageReview?.floor!==state.activeFloor||coverageReview?.system!==state.systemType){
+  coverageReview={project:currentProject,floor:state.activeFloor,system:state.systemType,only:false};
+ }
  const counts={};for(const {result:r} of checks)counts[r.status]=(counts[r.status]||0)+1;
  if(checks.length)note(Object.entries(counts).map(([k,n])=>statusLabels[k]+': '+n).join(' · '));
  else note('No marked areas. Pick two opposite corners of a room or CCTV area to start.');
+ const flagged=checks.filter(({result:r})=>r.status!=='geometry-only').length;
+ const filter=checks.length?add(buttons,'button','Needs attention · '+flagged):null;
+ const filterNote=filter?note(''):null;
+ const cards=[];
  rows(body,checks,(card,{area:a,result:r})=>{
+  cards.push({card,flag:r.status!=='geometry-only'});
   add(card,'strong',a.label+' · '+statusLabels[r.status]);add(card,'p',r.reason);
   if(r.sampleCount)add(card,'p',r.coveredCount+' of '+r.sampleCount+' sampled points within modelled views.');
   if(r.edition)add(card,'p',r.edition+' · '+r.maxDistanceM+' m horizontal screening limit');
@@ -4157,6 +4166,18 @@ function coverageView(){
   action(menu,'Edit area details',()=>areaDetails(a));
   action(menu,'Remove area',async()=>{if(!confirm('Remove this coverage area? Drawing and devices are unchanged.'))return;state.coverageAreas=areas().filter(o=>o.id!==a.id);persist();await saveNow();render();draw()});
  });
+ if(filter){
+  filter.type='button';filterNote.setAttribute('aria-live','polite');
+  const refresh=()=>{
+   const only=coverageReview.only;
+   filter.setAttribute('aria-pressed',String(only));
+   filterNote.hidden=!only;
+   filterNote.textContent=only?(flagged?'Showing '+flagged+' of '+checks.length+' marked areas. PDF includes all marked areas.':'No potential gaps or unchecked results among these marked areas. This is not a compliance check.'):'';
+   for(const {card,flag} of cards)card.hidden=only&&!flag;
+  };
+  filter.onclick=()=>{coverageReview.only=!coverageReview.only;refresh()};
+  refresh();
+ }
  action(buttons,'Export floor coverage PDF',async()=>{
   if(!checks.length)throw Error('Mark an area before exporting.');
   const now=new Date().toISOString();
