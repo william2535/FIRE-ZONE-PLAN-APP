@@ -18,6 +18,8 @@ const hook=`window.cctvWorkflow={
   await activateProject('cctv-workflow',p);document.querySelector('#projectsHome').hidden=true;document.querySelector('.app').inert=false;
   setSurveyMode(false);
  },
+ scope:()=>({tool,visible:state.symbols.filter(s=>refVisible({type:'symbols',id:s.id})).map(s=>s.id),positions:state.symbols.filter(s=>s.scope==='plan').map(({id,x,y})=>({id,x,y}))}),
+ tryPlanStamp(){setTool('symbol');return tool},
  read:()=>({surveyMode,links:JSON.parse(JSON.stringify(state.connections)),circuits:JSON.parse(JSON.stringify(state.circuits)),scopes:state.symbols.map(s=>s.scope),fov:state.symbols[0].coverage}),
  routePoint(id){const c=$('cbCanvas'),r=c.getBoundingClientRect(),p=cbNodePx(id,r.width,r.height);return {x:r.left+p.x,y:r.top+p.y}},
  routingSelection(){return cbAsFitSegments(state,cbSecurityFocusedRun).map(s=>({alpha:s.alpha,focus:s.focused}))},
@@ -34,6 +36,10 @@ const server=http.createServer((req,res)=>{try{const f=(req.url||'/').split('?')
   await page.locator('#zsSplash').waitFor({state:'detached'});await page.waitForFunction(()=>!document.querySelector('#homeNew').disabled);
   await page.evaluate(()=>cctvWorkflow.seed());await openHeader(page);
   assert.equal(await page.locator('.draftBadge').textContent(),'BUILDING PLAN');
+  assert(!(await page.locator('#symbolMenuBtn').isVisible()),'No equipment placement in Building Plan');
+  const legacy=await page.evaluate(()=>cctvWorkflow.scope());
+  assert.deepEqual(legacy.visible,[],'Even legacy recorders and switches are hidden in Building Plan');
+  assert.notEqual(await page.evaluate(()=>cctvWorkflow.tryPlanStamp()),'symbol');
   const cdp=await page.context().newCDPSession(page);
   const drag=async(a,b)=>{
    await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[a]});
@@ -45,6 +51,9 @@ const server=http.createServer((req,res)=>{try{const f=(req.url||'/').split('?')
   await mode.click();
   assert.equal(await mode.textContent(),'Building Plan');
   assert(await page.locator('#surveyDevice').isVisible(),'Site Survey retains Add device');
+  const legacySurvey=await page.evaluate(()=>cctvWorkflow.scope());
+  assert.deepEqual(legacySurvey.positions,legacy.positions,'Existing plan-scope equipment keeps its exact positions');
+  assert(legacySurvey.visible.includes('switch')&&legacySurvey.visible.includes('recorder'),'Legacy equipment appears in Survey');
   const before=await page.evaluate(()=>cctvWorkflow.read());
   assert(before.surveyMode);
   await openHeader(page);

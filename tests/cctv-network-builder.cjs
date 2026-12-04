@@ -13,12 +13,16 @@ const server=http.createServer((req,res)=>{try{const file=(req.url||'/').split('
  for(let n=1;n<=3;n++){await page.locator('#sideZoneCreate').tap();assert.equal(await page.locator('#modalTitle').innerText(),'Add network');assert.equal(await page.locator('#zoneNo').inputValue(),String(n));await page.locator('#zoneName').fill(n===1?'Zone office':'Area '+n);await page.locator('#saveZone').tap()}
  assert.deepEqual(await page.locator('#zones b').allTextContents(),['Network 1','Network 2','Network 3']);
  assert.equal(await page.locator('#zoneMenuBtn').innerText(),'Network 3');
- await page.locator('#symbolMenuBtn').tap();const planTypes=await page.locator('#symbolMenu [data-symbol]:visible').evaluateAll(bs=>bs.map(b=>b.dataset.symbol));assert(['cctvNvr','cctvPoe','cctvSwitch'].every(t=>planTypes.includes(t))&&!planTypes.includes('cctvFixed'));
- await page.locator('#batchDeviceOpen').tap();assert.equal(await page.locator('#batchDeviceRows [data-batch-type="cctvFixed"]').count(),0);await page.locator('#batchDeviceCancel').tap();
+ assert(!(await page.locator('#symbolMenuBtn').isVisible()),'Building Plan has no equipment placement button');
+ assert.equal(await page.evaluate(()=>networkTest.allowed('plan').size),0);
  await page.evaluate(()=>networkTest.seed());const before=await page.evaluate(()=>networkTest.read());
- await page.evaluate(()=>networkTest.properties());assert.equal(await page.locator('#propSymbolType').inputValue(),'cctvFixed');assert(!(await page.locator('#propSymbolType option[value="cctvFixed"]').evaluate(e=>e.hidden)));await page.locator('#propSave').tap();
  await page.locator('#surveyModeBtn').tap();assert.equal(await page.locator('#surveyModeBtn').innerText(),'Building Plan');
- await page.locator('#surveyDevice').tap();assert(await page.locator('#symbolMenu [data-symbol="cctvFixed"]').isVisible());await page.locator('#symbolMenu [data-symbol="cctvFixed"]').tap();
+ await page.evaluate(()=>networkTest.properties());assert.equal(await page.locator('#propSymbolType').inputValue(),'cctvFixed');assert(!(await page.locator('#propSymbolType option[value="cctvFixed"]').evaluate(e=>e.hidden)));await page.locator('#propSave').tap();
+ await page.locator('#surveyDevice').tap();
+ for(const type of ['cctvFixed','cctvNvr','cctvPoe','cctvSwitch','cctvPost'])assert(await page.locator('#symbolMenu [data-symbol="'+type+'"]').isVisible(),type+' belongs in Site Survey');
+ await page.locator('#batchDeviceOpen').tap();
+ for(const type of ['cctvFixed','cctvNvr','cctvPoe'])assert.equal(await page.locator('#batchDeviceRows [data-batch-type="'+type+'"]').count(),1);
+ await page.locator('#batchDeviceCancel').tap();
  await page.locator('#surveyModeBtn').tap();assert.equal(await page.locator('#surveyModeBtn').innerText(),'Survey mode');assert.equal(await page.locator('.draftBadge').textContent(),'BUILDING PLAN');
  const after=await page.evaluate(()=>networkTest.read());assert.deepEqual(after.zones,before.zones);assert.deepEqual(after.shapes,before.shapes);assert.equal(after.symbols.find(s=>s.id==='legacy-camera').type,'cctvFixed');
  const texts=await page.evaluate(()=>networkTest.exportText());assert(texts.includes('NETWORK KEY'));assert(texts.includes('Network 1 — Zone office'),'User descriptions are not renamed');assert(texts.some(t=>t.includes('NETWORK PLAN')));assert(!texts.some(t=>t.includes('fire strategy')));
