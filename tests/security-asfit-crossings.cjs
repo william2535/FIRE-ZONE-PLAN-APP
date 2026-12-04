@@ -22,6 +22,30 @@ const hook=`window.securityFitTest={
  selected:()=>cbCircuit?.id,
  previewStyle(){return cbAsFitSegments(state,cbSecurityFocusedRun).map(s=>({alpha:s.alpha,focus:s.focused}))},
  exportStyle(){return cbAsFitSegments(state).map(s=>s.alpha)},
+ async underlayPixels(){
+  const tile=document.createElement('canvas');tile.width=1000;tile.height=800;
+  const x=tile.getContext('2d');x.fillStyle='#2060a0';x.fillRect(0,0,tile.width,tile.height);
+  img=await loadDataImage(tile.toDataURL());state.isBlank=false;
+  state.layers={...state.layers,background:true};state.pictureVisible=true;state.pictureOpacity=1;
+  const c=$('cbAsFitCanvas');
+  const pixel=(canvas,x,y)=>Array.from(canvas.getContext('2d').getImageData(x,y,1,1).data);
+  // Upper part of the plan lies above both routes. Sample an interior pixel.
+  const sample=()=>{
+   cbDrawAsFitPreview();
+   const h=Math.min((c.width-50)*.8,c.height-32);
+   return pixel(c,Math.floor(c.width/2-h*.25),Math.floor(c.height/2-h*.35));
+  };
+  const full=sample();
+  state.pictureOpacity=.5;const half=sample();
+  state.pictureOpacity=1;state.pictureGrayscale=1;const filtered=sample();
+  state.pictureGrayscale=0;state.pictureVisible=false;const hidden=sample();
+  state.pictureVisible=true;state.layers.background=false;const layerOff=sample();
+  state.layers.background=true;state.isBlank=true;const blank=sample();
+  state.isBlank=false;cbDrawAsFitPreview();
+  const exported=document.createElement('canvas');exported.width=750;exported.height=700;
+  cbDrawAsFitOn(exported,750,700,true,state,state,activeFloor(),img);
+  return {full,half,filtered,hidden,layerOff,blank,exported:pixel(exported,375,135)};
+ },
  previewPixels(id){
   const run=cbCircuits().find(c=>c.id===id),pts=cbPlanPathForLeg(run,run.legs[0]);
   const [a,b]=pts.slice(1).map((p,i)=>[pts[i],p]).sort((u,v)=>Math.hypot(v[0].x-v[1].x,v[0].y-v[1].y)-Math.hypot(u[0].x-u[1].x,u[0].y-u[1].y))[0];
@@ -125,6 +149,13 @@ const server=http.createServer((req,res)=>{
   assert.equal(await select.inputValue(),first.id,'A drag is not a tap');
   await tapPoint(target.blank);
   assert.equal(await select.inputValue(),'','Tap blank space to show all runs again');
+  const underlay=await page.evaluate(()=>securityFitTest.underlayPixels());
+  assert.deepEqual(underlay.full,[32,96,160,255],'Imported image appears behind the runs in the Security preview');
+  assert(underlay.half.slice(0,3).every((v,i)=>Math.abs(v-Math.round((255+underlay.full[i])/2))<=1),'The preview respects background opacity');
+  assert(underlay.filtered[0]===underlay.filtered[1]&&underlay.filtered[1]===underlay.filtered[2]&&underlay.filtered[0]<230,'The preview respects image adjustments');
+  for(const key of ['hidden','layerOff','blank','exported'])assert.deepEqual(underlay[key],[255,255,255,255],key+' should have no imported image');
+  await tapPoint(target.line);
+  assert.equal(await select.inputValue(),first.id,"The imported plan does not interfere with tapping cables");
   assert.deepEqual(errors,[]);
   console.log('PASS phone Security As-Fit: two touch-drawn crossing home runs, automatic bridges, independent endpoints, focus, and full exports');
  }finally{await browser.close();server.close()}
