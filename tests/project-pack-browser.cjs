@@ -16,6 +16,7 @@ const hook=`window.packProbe={get:clone,screen:screenPoint,changed,ready:()=>pro
   await showFloor('radius-upper');return id;
  },
  showFloor,setSurveyMode,
+ panAway(on){pan.x+=on?10000:-10000;paint()},
  async start(systemType='fire'){
   const p=fresh();p.site='Test depot';p.systemType=systemType;p.meta={...p.meta,drawingRef:'D-04',revision:'P01'};
   p.image=blankImage(1200,800);p.isBlank=true;
@@ -119,6 +120,38 @@ const server=http.createServer((req,res)=>{
   await page.keyboard.press('Escape');await drawer.waitFor({state:'hidden'});
   assert.equal(await canvasMenu.evaluate(e=>e===document.activeElement),true);
   assert.equal((await rings()).length,1);
+  await open();await tab('Coverage');
+  await page.evaluate(()=>packProbe.change(s=>{delete s.symbols.find(o=>o.id==='smoke-1').recordState}));
+  await body.getByRole('checkbox',{name:/Use recorded existing/}).check();
+  await b('Smoke 7.5 m').click();
+  const filtered='No smoke detectors match the installed-only filter.';
+  assert.equal(await body.locator('[data-radius-hint]').textContent(),filtered);
+  await b('View radius guides on plan').click();
+  await openGuides();
+  const hint=drawer.locator('[data-radius-hint]');
+  const waitHint=async text=>page.waitForFunction(t=>document.querySelector('#zsRadiusDrawer [data-radius-hint]')?.textContent===t,text);
+  assert.equal(await hint.textContent(),filtered);
+  assert.equal(await exactGuide('Smoke 7.5 m').getAttribute('aria-pressed'),'true');
+  assert((await rings()).every(a=>a.color==='#a6510c'));
+  await page.evaluate(()=>packProbe.change(s=>{s.layers.symbols=false}));
+  await waitHint('Symbols are hidden. Turn on Symbols to see rings.');
+  assert.deepEqual(await rings(),[]);
+  await page.evaluate(()=>packProbe.change(s=>{s.layers.symbols=true;s.symbols.find(o=>o.id==='smoke-1').recordState={state:'installed'}}));
+  await waitHint('Spacing guides only. Rings ignore walls.');
+  assert.deepEqual((await rings()).map(a=>a.color),['#1769aa','#a6510c']);
+  await page.evaluate(()=>packProbe.panAway(true));
+  assert.equal(await hint.textContent(),'Spacing guides only. Rings ignore walls.');
+  assert.deepEqual(await rings(),[]);
+  await page.evaluate(()=>packProbe.panAway(false));
+  await page.evaluate(()=>packProbe.change(s=>{s.symbols.find(o=>o.id==='smoke-1').recordState={state:'removed'};s.symbols.find(o=>o.id==='smoke-2').recordState={state:'removed'}}));
+  await waitHint('No visible smoke detectors on this floor.');
+  await page.evaluate(()=>packProbe.change(s=>{s.symbols.find(o=>o.id==='smoke-1').recordState={state:'installed'};s.symbols.find(o=>o.id==='smoke-2').recordState={state:'proposed'}}));
+  await waitHint('Spacing guides only. Rings ignore walls.');
+  await exactGuide('Smoke 7.5 m').click();
+  await drawer.getByRole('button',{name:'Close radius guides'}).click();
+  await open();await tab('Coverage');
+  await body.getByRole('checkbox',{name:/Use recorded existing/}).uncheck();
+  await b('View radius guides on plan').click();
   await openGuides();await page.evaluate(()=>packProbe.setSurveyMode(true));await drawer.waitFor({state:'hidden'});
   await openGuides();assert.equal(await exactGuide('Heat 5.3 m').getAttribute('aria-pressed'),'true');
   await drawer.getByRole('button',{name:'Close radius guides'}).click();

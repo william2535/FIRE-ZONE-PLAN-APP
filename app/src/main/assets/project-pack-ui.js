@@ -185,10 +185,40 @@ let radiusContext=null;
 // Portal above the canvas so a short phone drawing area cannot crop the controls.
 document.body.append(radiusDrawer);
 const radiusActive=type=>state.coverageSettings?.radiusGuides?.[type]===true;
+// Eligibility deliberately ignores the viewport: panning can hide a ring, not its detector.
+function radiusDevices(){
+ const visible=[],eligible=[];
+ for(const o of symbolsForMode(state.symbols,'survey')){
+  if(!radiusActive(o.type)||!usable(o)||!recordVisible(o)||!Number.isFinite(o.x)||!Number.isFinite(o.y))continue;
+  visible.push(o);
+  if(!state.coverageSettings?.installed||installed(o))eligible.push(o);
+ }
+ return {visible,eligible};
+}
+function radiusHint(container,getDevices=radiusDevices){
+ const hint=container.querySelector('[data-radius-hint]');
+ if(!hint)return;
+ const active=detectorGuides.filter(g=>radiusActive(g.type));
+ let text='Spacing guides only. Rings ignore walls.';
+ if(active.length){
+  if(state.layers?.symbols===false)text='Symbols are hidden. Turn on Symbols to see rings.';
+  else{
+   const {visible,eligible}=getDevices();
+   const missing=active.filter(g=>!eligible.some(o=>o.type===g.type));
+   if(missing.length){
+    const names=missing.map(g=>g.name.toLowerCase()).join(' or ');
+    const filtered=missing.every(g=>visible.some(o=>o.type===g.type));
+    text=filtered?'No '+names+' detectors match the installed-only filter.':'No visible '+names+' detectors on this floor.';
+   }
+  }
+ }
+ if(hint.textContent!==text)hint.textContent=text;
+}
 function reflectRadius(container){
  for(const b of container.querySelectorAll('[data-zs-radius]'))b.setAttribute('aria-pressed',String(radiusActive(b.dataset.zsRadius)));
  const preview=container.querySelector('[data-radius-preview]');
  if(preview)preview.hidden=!img||!planScaleCalibration()||!detectorGuides.some(g=>radiusActive(g.type));
+ radiusHint(container);
 }
 function radiusCalibrate(){
  if(p.open){p.close();returnFocus=null}
@@ -215,7 +245,7 @@ function mountRadius(container,quick=false){
   add(container,'p',img?'Set the floor scale to use these guides.':'Open a floor plan to use these guides.','zsRadiusHint');
   if(img)action(container,'Calibrate floor',radiusCalibrate);
  }else{
-  add(container,'p','Spacing guides only. Rings ignore walls.','zsRadiusHint');
+  const hint=add(container,'p','','zsRadiusHint');hint.dataset.radiusHint='true';hint.setAttribute('aria-live','polite');
   if(!quick){const jump=action(container,'View radius guides on plan',()=>{p.close();returnFocus=null;draw()});jump.dataset.radiusPreview='true'}
  }
  reflectRadius(container);
@@ -246,19 +276,20 @@ function shutRadius(restore=false){
  radiusDrawer.hidden=true;radiusOpen.setAttribute('aria-expanded','false');radiusContext=null;
  if(restore)$('canvasOptionsBtn').focus({preventScroll:true});
 }
-function syncRadiusMenu(){
+function syncRadiusMenu(getDevices){
  const hide=!currentProject||state.systemType!=='fire';if(radiusOpen.hidden!==hide)radiusOpen.hidden=hide;
  if(radiusContext&&(currentProject!==radiusContext.project||state.activeFloor!==radiusContext.floor||surveyMode!==radiusContext.survey||state.systemType!=='fire'||!$('projectsHome').hidden||!$('circuitBuilder').hidden))shutRadius();
  if(radiusContext&&(radiusContext.scaled!==!!(img&&planScaleCalibration())||radiusContext.hasPlan!==!!img)){
   radiusContext.scaled=!!(img&&planScaleCalibration());radiusContext.hasPlan=!!img;
   radiusControls.replaceChildren();mountRadius(radiusControls,true);
  }
+ if(radiusContext)radiusHint(radiusControls,getDevices);
  positionRadius();
 }
 radiusOpen.onclick=showRadius;
 window.addEventListener('resize',positionRadius);
 window.addEventListener('scroll',positionRadius,{passive:true});
-$('canvasOptionsBtn').addEventListener('click',syncRadiusMenu);
+$('canvasOptionsBtn').addEventListener('click',()=>syncRadiusMenu());
 $('zsRadiusClose').onclick=()=>shutRadius(true);
 radiusDrawer.addEventListener('keydown',e=>{if(e.key===' '||e.key==='Enter')e.stopPropagation()});
 window.addEventListener('keydown',e=>{
@@ -271,14 +302,15 @@ function detectorGuideControls(){
  const panel=add(body,'section',undefined,'zsPackRadius');
  add(panel,'h3','Detector radius guides');mountRadius(panel);
 }
-function drawDetectorGuides(ctx,map){
+function drawDetectorGuides(ctx,map,getDevices){
  if(!img||state.systemType!=='fire'||state.layers?.symbols===false)return;
  const guides=state.coverageSettings?.radiusGuides;
  if(!detectorGuides.some(g=>guides?.[g.type]===true))return;
  const cal=planScaleCalibration(),v=transform();
  if(!cal||!Number.isFinite(v.s)||v.s<=0)return;
  const top=map({x:0,y:0}),bottom=map({x:1,y:1});
- const plotted=symbolsForMode(state.symbols,'survey').filter(o=>usable(o)&&recordVisible(o)&&(!state.coverageSettings?.installed||installed(o)));
+ const plotted=getDevices().eligible;
+ if(!plotted.length)return;
  ctx.save();
  ctx.beginPath();ctx.rect(top.x,top.y,bottom.x-top.x,bottom.y-top.y);ctx.clip();
  for(const g of detectorGuides){
@@ -288,7 +320,7 @@ function drawDetectorGuides(ctx,map){
   ctx.lineWidth=1.5;ctx.strokeStyle=g.stroke;ctx.fillStyle=g.fill;ctx.setLineDash(g.dash);
   ctx.beginPath();let hasArc=false;
   for(const d of plotted){
-   if(d.type!==g.type||!Number.isFinite(d.x)||!Number.isFinite(d.y))continue;
+   if(d.type!==g.type)continue;
    const center=map(d);
    if(center.x+radius<0||center.y+radius<0||center.x-radius>canvas.clientWidth||center.y-radius>canvas.clientHeight)continue;
    ctx.moveTo(center.x+radius,center.y);ctx.arc(center.x,center.y,radius,0,Math.PI*2);hasArc=true;
@@ -390,8 +422,9 @@ function areaDetails(a){
  action(btns,'Cancel',render);
 }
 globalThis.zsPackPaint=(ctx,map)=>{
- syncRadiusMenu();
- if(!draft)drawDetectorGuides(ctx,map);
+ let devices;const getDevices=()=>devices??=radiusDevices();
+ syncRadiusMenu(getDevices);
+ if(!draft)drawDetectorGuides(ctx,map,getDevices);
  if(overlay&&!draft&&['fire','cctv'].includes(state.systemType)){
   // Recompute once per edit/area/settings signature, not on every pan or zoom frame.
   const sig=JSON.stringify([currentProject,state.activeFloor,editRevision,img?.src?.length,state.coverageSettings,areas()]);
