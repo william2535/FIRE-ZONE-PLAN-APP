@@ -159,7 +159,20 @@ test('CCTV planning outline clips a trimmed corner without moving the other corn
  const blocked=checkCctvTarget({floor:square,target:keptSide,cameras:[c],walls:[wall(.3,.4,.7)]});
  assert.equal(blocked.cameras[0].status,'wall-blocked');
  geom.corners.reverse();
- assert.equal(target(trimmedSide.x,trimmedSide.y).status,'in-view','invalid imported trims fall back to the standard view');
+ assert.equal(target(trimmedSide.x,trimmedSide.y).status,'outside-outline','Swapping corners does not change the triangle');
+ geom.corners[0].fraction=5;
+ assert.equal(target(trimmedSide.x,trimmedSide.y).status,'in-view','Malformed imported outlines fall back to the standard view');
+});
+
+test('A drawn outline can exceed the measured angle without claiming extra optical coverage',()=>{
+ const geom={enabled:true,angle:60,reachM:6,rounded:false,corners:[{angle:-85,fraction:1},{angle:80,fraction:1}]};
+ const c=camera({coverage:geom});
+ const target=(x,y)=>checkCctvTarget({floor:square,target:spot(x,y),cameras:[c]}).cameras[0];
+ assert.equal(target(.27,.35).status,'out-of-angle');
+ assert.equal(target(.28,.5).status,'in-view');
+ assert.equal(target(.4,.5).status,'outside-outline');
+ geom.corners[0].fraction=0;
+ assert.equal(target(.28,.5).status,'outside-outline','Collapsed outline does not cover a room');
 });
 
 test('CCTV blind spots show separate counts and visible marks for wall-blocked and outside-view samples',()=>{

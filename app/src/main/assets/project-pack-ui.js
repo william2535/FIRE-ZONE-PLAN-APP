@@ -473,7 +473,7 @@ function coverageView(){
   const l=add(body,'a','Apollo BS 5839-1:2025 detector guidance');l.href='https://www.apollo-fire.co.uk/globalassets/downloadable-content/apollo-pocket-guide_BS_5839-1_2025.pdf#page=9';l.target='_blank';l.rel='noopener noreferrer';
  }else{
   blindSpotControls(checks);
-  note('Uses the measured range, angle and heading of enabled cameras and traced walls on this floor. This is an estimate, not proof of image detail, lighting or onsite visibility.');
+  note('Checks use the configured lens angle and traced walls, even if you draw the outline wider. Verify image detail, lighting and visibility on site.');
   imageDetailControls();
  }
  const installedOnly=field(body,'Use recorded existing / installed / verified devices only',state.coverageSettings?.installed,{check:true});

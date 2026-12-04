@@ -56,19 +56,23 @@
     const ny=Math.max(1,Math.min(maxAxis,Math.ceil(a.height*s.h/step)));
     return {nx,ny,dx:a.width/nx,dy:a.height/ny};
   }
-  // An optional drawing mask, expressed as two angles relative to aim and
-  // fractions of nominal reach. It never changes the optical lens settings.
+  // The drawn outline is independent of the measured lens angle. The two
+  // corners can cross the aim line or trade sides without moving each other.
   function coverageCorners(d){
-    const corners=d?.corners,half=d?.angle/2;
-    if(!Array.isArray(corners)||corners.length!==2||!finite(half)||half<=0||half>85||
-      !corners.every(c=>finite(c?.angle)&&Math.abs(c.angle)<=half+EPS&&finite(c?.fraction)&&c.fraction>0&&c.fraction<=1)||
-      corners[1].angle-corners[0].angle<.05-EPS)return null;
+    const corners=d?.corners;
+    if(!Array.isArray(corners)||corners.length!==2||
+      !corners.every(c=>finite(c?.angle)&&Math.abs(c.angle)<=180+EPS&&finite(c?.fraction)&&c.fraction>=0&&c.fraction<=1))return null;
     return corners.map(({angle,fraction})=>({angle,fraction}));
   }
   function insideCoverageOutline(forward,side,reach,corners){
     const [a,b]=corners.map(c=>({x:Math.cos(c.angle*RAD)*c.fraction,y:Math.sin(c.angle*RAD)*c.fraction}));
     const p={x:forward/reach,y:side/reach};
-    return cross(a,p)>=-EPS&&cross(diff(b,a),diff(p,a))>=-EPS&&cross(p,b)>=-EPS;
+    const winding=cross(a,b);
+    // A collapsed triangle has no coverage area. Handle either winding so
+    // a corner can cross the other without invalidating the saved outline.
+    if(Math.abs(winding)<=EPS)return false;
+    const sign=Math.sign(winding);
+    return sign*cross(a,p)>=-EPS&&sign*cross(diff(b,a),diff(p,a))>=-EPS&&sign*cross(p,b)>=-EPS;
   }
   const validCamera=c=>validPoint(c)&&finite(c.rotation)&&positive(c.coverage?.reachM)&&positive(c.coverage?.angle)&&c.coverage.angle<=170;
   function cameraViewAt(source,camera,target,walls,details=false){

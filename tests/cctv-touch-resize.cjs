@@ -17,7 +17,7 @@ const hook=`window.cctvResizeProbe={
   setSurveyMode(true);this.reset(false);
  },
  reset(metric){
-  if(metric)state.scaleCalibration={a:{x:.1,y:.1},b:{x:.6,y:.1},metres:20};
+  state.scaleCalibration=metric?{a:{x:.1,y:.1},b:{x:.6,y:.1},metres:20}:null;
   const o=state.symbols[0];o.rotation=0;o.coverage={enabled:true,angle:60,reach:12,reachM:metric?2.88:null,rounded:false};
   setTool('select');selection=[{type:'symbols',id:'cam'}];syncSelectionBar();draw();
  },
@@ -59,6 +59,23 @@ const server=http.createServer((req,res)=>{try{const path=(req.url||'/').split('
    assert.equal(d.angle,60,'Optical angle is unchanged');
    assert(d.reach>65,'Uncalibrated plan reference can pass old 50% cap');
    if(metric)assert(d.reachM>16,'Calibrated extension is saved in metres');
+  }
+  for(const metric of [false,true]){
+   await page.evaluate(v=>cctvResizeProbe.reset(v),metric);
+   const start=await measure(),wide=start.handles[1],fixed=start.handles[2];
+   const expect={x:start.center.x+15,y:start.center.y-98};
+   await drag(wide.grip,expect.x-wide.point.x,expect.y-wide.point.y);
+   const moved=await measure(),d=await raw();
+   assert(Math.abs(d.corners[0].angle)>75,'Blue grip breaks past the old 30-degree half-angle');
+   assert(Math.hypot(moved.handles[1].point.x-expect.x,moved.handles[1].point.y-expect.y)<.6,'Dragged endpoint follows touch');
+   assert(Math.hypot(moved.handles[2].point.x-fixed.point.x,moved.handles[2].point.y-fixed.point.y)<.35,'Other endpoint does not wander on width drag');
+   assert.equal(d.angle,60);
+   const cross={x:start.center.x+45,y:start.center.y+52};
+   await drag(moved.handles[1].grip,cross.x-moved.handles[1].point.x,cross.y-moved.handles[1].point.y);
+   const crossed=await measure();
+   assert((await raw()).corners[0].angle>40,'Either grip can cross the aim line');
+   assert(Math.hypot(crossed.handles[1].point.x-cross.x,crossed.handles[1].point.y-cross.y)<.6);
+   assert(Math.hypot(crossed.handles[2].point.x-fixed.point.x,crossed.handles[2].point.y-fixed.point.y)<.35);
   }
   await page.evaluate(()=>cctvResizeProbe.reset(false));
   const mid=await measure();await drag(mid.handles[0].grip,mid.radius*5,0);
