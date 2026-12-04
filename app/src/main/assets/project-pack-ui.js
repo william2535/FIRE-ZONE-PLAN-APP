@@ -378,6 +378,35 @@ function drawDetectorGuides(ctx,map,getDevices){
  }
  ctx.restore();
 }
+function imageDetailControls(){
+ const panel=add(body,'details',undefined,'zsPackCard');
+ add(panel,'summary','Image detail estimate');
+ add(panel,'p','Use the recording stream’s width and the horizontal angle at the planned zoom. Measure straight ahead from the camera to the target plane.','zsPackNote');
+ const cameras=symbolsForMode(state.symbols,'survey').filter(o=>isCameraType(o.type)&&usable(o));
+ const choices=cameras.length?[['','Enter angle manually'],...cameras.map((o,i)=>[String(i),(o.reference||o.systemData?.name||symbolNames[o.type]||'Camera')+' · '+(i+1)])]:null;
+ const select=choices?field(panel,'Use angle from drawing camera','',{choices}):null;
+ if(select)select.setAttribute('aria-label','Use angle from drawing camera');
+ const pixels=field(panel,'Stream width (pixels)','',{type:'number',min:'1',step:'1'});
+ pixels.max='32768';
+ const angle=field(panel,'Horizontal view angle (°)','',{type:'number',min:'1'});angle.max='170';
+ const depth=field(panel,'Distance straight ahead (m)','',{type:'number',min:'0.1'});depth.max='10000';
+ const result=add(panel,'p','', 'zsPackNote');result.dataset.imageDetail='true';result.setAttribute('aria-live','polite');
+ const fmt=n=>new Intl.NumberFormat('en-GB',{maximumSignificantDigits:4}).format(n);
+ const refresh=()=>{
+  const value=Coverage.estimateImageDetail({horizontalPixels:Number(pixels.value),angle:Number(angle.value),distanceM:Number(depth.value)});
+  const message=value?'Approx. '+fmt(value.pixelsPerMetre)+' px/m · '+fmt(value.sceneWidthM)+' m wide at this distance.':
+   [pixels,angle,depth].every(e=>e.value)&&!value?'Check the stream width, viewing angle and distance.':'Enter the stream width, viewing angle and distance to get an estimate.';
+  if(result.textContent!==message)result.textContent=message;
+ };
+ if(select)select.onchange=()=>{
+  const camera=select.value===''?null:cameras[Number(select.value)];
+  angle.value=camera?String(Math.round(cctvCoverage(camera).angle*100)/100):'';
+  refresh();
+ };
+ for(const input of [pixels,angle,depth])input.addEventListener('input',refresh);
+ refresh();
+ add(panel,'p','Ideal 2D lens estimate only. It does not check obstructions, lighting, motion, compression or compliance.','zsPackNote');
+}
 function coverageView(){
  const fire=state.systemType==='fire';
  if(!fire&&state.systemType!=='cctv'){note('Geometry screening is available for Fire and CCTV projects.');return}
@@ -388,7 +417,10 @@ function coverageView(){
   enabled.onchange=()=>{state.coverageSettings={...state.coverageSettings,fire:enabled.checked};persist();render();draw()};
   note('Non-domestic, enclosed rectangular rooms with plain flat ceilings only. The horizontal screen does not check wall clearance, obstructions, mounting, ventilation, device suitability or compliance. Exclude corridors, voids and special layouts.');
   const l=add(body,'a','Apollo BS 5839-1:2025 detector guidance');l.href='https://www.apollo-fire.co.uk/globalassets/downloadable-content/apollo-pocket-guide_BS_5839-1_2025.pdf#page=9';l.target='_blank';l.rel='noopener noreferrer';
- }else note('Uses the measured range, angle and heading of enabled cameras and traced walls on this floor. This is an estimate, not proof of image detail, lighting or onsite visibility.');
+ }else{
+  note('Uses the measured range, angle and heading of enabled cameras and traced walls on this floor. This is an estimate, not proof of image detail, lighting or onsite visibility.');
+  imageDetailControls();
+ }
  const installedOnly=field(body,'Use recorded existing / installed / verified devices only',state.coverageSettings?.installed,{check:true});
  installedOnly.onchange=()=>{state.coverageSettings={...state.coverageSettings,installed:installedOnly.checked};persist();render();draw()};
  if(!img||!planScaleCalibration())note('Calibrate this floor from the Canvas menu before checking coverage.');

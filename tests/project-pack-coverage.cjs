@@ -1,6 +1,6 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {checkCctv,checkFire}=require('../app/src/main/assets/coverage-check-core.js');
+const {checkCctv,checkFire,estimateImageDetail}=require('../app/src/main/assets/coverage-check-core.js');
 
 const square={width:1000,height:1000,metresPerPixel:.01};
 const wide={width:1000,height:500,metresPerPixel:.01};
@@ -80,4 +80,17 @@ test('fire flags the gap on the correct room; rejects different room, detector k
 test('fire does not infer geometry from exact-radius/borderline sample results',()=>{
   const exact={...profile,smoke:{...profile.smoke,maxDistanceM:Math.hypot(4,4)}};
   assert.equal(fire({profile:exact}).status,'needs-review');
+});
+
+
+test('CCTV image detail estimates horizontal scene width and pixel density without a quality claim',()=>{
+ const params={horizontalPixels:1920,angle:90,distanceM:10};
+ const a=estimateImageDetail(params);
+ assert(Math.abs(a.sceneWidthM-20)<1e-9);
+ assert(Math.abs(a.pixelsPerMetre-96)<1e-9);
+ const b=estimateImageDetail({...params,horizontalPixels:3840,distanceM:20});
+ assert(Math.abs(b.sceneWidthM-40)<1e-9);
+ assert(Math.abs(b.pixelsPerMetre-a.pixelsPerMetre)<1e-9);
+ assert(estimateImageDetail({...params,angle:60}).pixelsPerMetre>a.pixelsPerMetre);
+ for(const changed of [{angle:180},{angle:0},{distanceM:0},{distanceM:Infinity},{horizontalPixels:1920.5},{horizontalPixels:Infinity}])assert.equal(estimateImageDetail({...params,...changed}),null);
 });

@@ -137,5 +137,12 @@
       return result(a,'geometry-only','No gap found against the entered distance and height limits. Detector siting, wall clearances and the full design still require engineer review.',meta);
     });
   }
-  return Object.freeze({checkCctv,checkFire});
+  // Ideal horizontal rectilinear projection at a perpendicular plane, not an image-quality or standards result.
+  function estimateImageDetail({horizontalPixels, angle, distanceM}={}){
+    if(!Number.isInteger(horizontalPixels)||horizontalPixels<1||horizontalPixels>32768||
+       !finite(angle)||angle<1||angle>170||!finite(distanceM)||distanceM<.1||distanceM>10000)return null;
+    const sceneWidthM=2*distanceM*Math.tan(angle*RAD/2);
+    return {sceneWidthM,pixelsPerMetre:horizontalPixels/sceneWidthM};
+  }
+  return Object.freeze({checkCctv,checkFire,estimateImageDetail});
 });
