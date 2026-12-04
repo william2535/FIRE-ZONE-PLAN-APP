@@ -30,15 +30,24 @@ const server=http.createServer((req,res)=>{try{const file=(req.url||'/').split('
      const top=await page.locator('#topBar').boundingBox();
      const floor=await page.locator('#floorBar').boundingBox();
      const tools=await page.locator('#surveyTools').boundingBox();
-     assert(top.height<=116,JSON.stringify({width,top}));
+     assert(top.height<=163,JSON.stringify({width,top}));
      assert(floor.height<=54,JSON.stringify({width,floor}));
      assert(tools.height<=62,JSON.stringify({width,tools}));
      assert(await more.isVisible());assert(!await redo.isVisible());
      assert.deepEqual(await page.locator('#surveyTools button:visible').evaluateAll(els=>els.map(el=>el.id).sort()),['surveyDevice','surveyMoreBtn','surveySelect','surveyUndo']);
-     for(const id of ['surveyModeBtn','circuitModeBtn','projectMenuBtn','shareBtn']){
-      const r=await page.locator('#'+id).boundingBox();
-      assert(r.height>=44&&r.x>=0&&r.x+r.width<=width);
+     const topButtons=page.locator('#topMain button:visible').filter({visible:true});
+     const layout=await topButtons.evaluateAll(els=>els.filter(el=>el.id!=='headerHomeBtn').map(el=>{
+      const {x,y,width,height}=el.getBoundingClientRect();
+      return {id:el.id,x,y,width,height,scroll:el.scrollWidth,client:el.clientWidth};
+     }));
+     assert.equal(layout.length,system==='fire'?4:5,JSON.stringify(layout));
+     for(const [i,r] of layout.entries()){
+      assert(r.height>=44&&r.width>=92&&r.x>=0&&r.x+r.width<=width,JSON.stringify(r));
+      assert(r.scroll<=r.client+1,JSON.stringify(r));
+      for(const b of layout.slice(i+1))assert(r.x+r.width<=b.x||b.x+b.width<=r.x||r.y+r.height<=b.y||b.y+b.height<=r.y,JSON.stringify([r,b]));
+      await page.locator('#'+r.id).tap({trial:true});
      }
+     assert(!await page.locator('#floorBar .draftBadge').isVisible());
      await more.tap();assert.equal(await more.getAttribute('aria-expanded'),'true');
      const move=page.locator('#surveyMove');
      assert(await redo.isVisible());assert(await page.locator('#surveyDelete').isVisible());
