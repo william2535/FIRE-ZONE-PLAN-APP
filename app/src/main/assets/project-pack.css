@@ -27,3 +27,17 @@
 .zsPackRadius>button{margin-top:8px}
 #zsPackDialog [data-zs-radius=smoke][aria-pressed=true]{background:#b9e1ff;color:#102b4c;border-color:#b9e1ff}
 #zsPackDialog [data-zs-radius=heat][aria-pressed=true]{background:#ffd9ae;color:#3b2009;border-color:#ffd9ae}
+#zsRadiusDrawer{position:fixed;z-index:45;width:min(304px,calc(100vw - 20px));max-height:calc(100dvh - 16px);overflow:auto;padding:8px 10px 10px;background:#f5faf7;color:#153a2c;border:1px solid #9fb6aa;border-radius:12px;box-shadow:0 4px 18px #132d2235;overscroll-behavior:contain}
+#zsRadiusDrawer[hidden],#zsRadiusOpen[hidden],#zsRadiusStatus[hidden],.zsPackRadius [data-radius-preview][hidden]{display:none!important}
+.zsRadiusHeader{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#zsRadiusDrawer button,.zsRadiusButtons button{min-height:44px}
+#zsRadiusClose{min-width:44px;font-size:1.25rem;padding:0}
+.zsRadiusButtons{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:4px}
+.zsRadiusButtons [data-zs-radius]{padding:5px 8px;overflow-wrap:normal;font-size:.87rem}
+#zsRadiusDrawer [data-zs-radius]{color:#19352b;background:#fff;border:1px solid #9db0a4;border-radius:8px;font-weight:750}
+#zsRadiusDrawer [data-zs-radius=smoke][aria-pressed=true]{color:#123754;background:#cdeaff;border-color:#568fb7}
+#zsRadiusDrawer [data-zs-radius=heat][aria-pressed=true]{color:#512707;background:#ffe2bf;border-color:#c38b4a}
+.zsRadiusButtons [aria-pressed=true]::after{content:' ✓';font-weight:900}
+.zsRadiusHint,#zsRadiusStatus{font-size:.78rem;line-height:1.3;margin:6px 0 0}
+.zsPackRadius>.zsRadiusHint+button{margin-top:7px}
+#zsRadiusDrawer button:focus-visible{outline:2px solid #247856;outline-offset:2px}

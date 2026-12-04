@@ -7,7 +7,8 @@ p = assets / 'index.html'
 s = p.read_text()
 for begin, end in [('<!-- zone-pack-css:begin -->','<!-- zone-pack-css:end -->'),
                    ('<!-- zone-pack-ui:begin -->','<!-- zone-pack-ui:end -->'),
-                   ('/* zone-pack-js:begin */','/* zone-pack-js:end */')]:
+                   ('/* zone-pack-js:begin */','/* zone-pack-js:end */'),
+                   ('<!-- zone-radius-ui:begin -->','<!-- zone-radius-ui:end -->')]:
     if begin in s:
         start = s.index(begin)
         finish = s.index(end, start) + len(end)
@@ -45,6 +46,16 @@ html = """<dialog id="zsPackDialog" aria-labelledby="zsPackTitle"><header><h2 id
 code = '\n'.join((assets / name).read_text() for name in ('project-pack-core.js','coverage-check-core.js','project-pack-ui.js'))
 assert '</script' not in code.lower()
 s = s.replace('</head>','<!-- zone-pack-css:begin --><style>\n'+style+'</style><!-- zone-pack-css:end --></head>',1)
+canvas_label = '<h4>Canvas</h4>'
+radius_action = '<div class="menuRow"><button type="button" id="zsRadiusOpen" aria-controls="zsRadiusDrawer" aria-expanded="false" hidden>Detector radius guides</button></div>'
+if radius_action not in s:
+    assert s.count(canvas_label) == 1
+    s = s.replace(canvas_label, canvas_label + radius_action, 1)
+radius = '<aside id="zsRadiusDrawer" aria-labelledby="zsRadiusTitle" hidden><div class="zsRadiusHeader"><strong id="zsRadiusTitle">Detector radius guides</strong><button id="zsRadiusClose" type="button" aria-label="Close radius guides">×</button></div><div id="zsRadiusControls"></div><p id="zsRadiusStatus" role="status" hidden></p></aside>'
+canvas_end = '<canvas id="canvas"></canvas>'
+assert s.count(canvas_end)==1
+s = s.replace(canvas_end,canvas_end+'<!-- zone-radius-ui:begin -->'+radius+'<!-- zone-radius-ui:end -->',1)
+
 dom = '<script src="vendor/pdf.min.js"></script>'
 startup = "document.querySelector('.app').inert=true;\nensureUiState();"
 assert dom in s and startup in s

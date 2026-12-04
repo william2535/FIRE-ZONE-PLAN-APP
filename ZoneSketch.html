@@ -1665,6 +1665,20 @@ body.additionalWork #cbBoardHint{white-space:normal;text-align:center;max-width:
 .zsPackRadius>button{margin-top:8px}
 #zsPackDialog [data-zs-radius=smoke][aria-pressed=true]{background:#b9e1ff;color:#102b4c;border-color:#b9e1ff}
 #zsPackDialog [data-zs-radius=heat][aria-pressed=true]{background:#ffd9ae;color:#3b2009;border-color:#ffd9ae}
+#zsRadiusDrawer{position:fixed;z-index:45;width:min(304px,calc(100vw - 20px));max-height:calc(100dvh - 16px);overflow:auto;padding:8px 10px 10px;background:#f5faf7;color:#153a2c;border:1px solid #9fb6aa;border-radius:12px;box-shadow:0 4px 18px #132d2235;overscroll-behavior:contain}
+#zsRadiusDrawer[hidden],#zsRadiusOpen[hidden],#zsRadiusStatus[hidden],.zsPackRadius [data-radius-preview][hidden]{display:none!important}
+.zsRadiusHeader{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#zsRadiusDrawer button,.zsRadiusButtons button{min-height:44px}
+#zsRadiusClose{min-width:44px;font-size:1.25rem;padding:0}
+.zsRadiusButtons{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:4px}
+.zsRadiusButtons [data-zs-radius]{padding:5px 8px;overflow-wrap:normal;font-size:.87rem}
+#zsRadiusDrawer [data-zs-radius]{color:#19352b;background:#fff;border:1px solid #9db0a4;border-radius:8px;font-weight:750}
+#zsRadiusDrawer [data-zs-radius=smoke][aria-pressed=true]{color:#123754;background:#cdeaff;border-color:#568fb7}
+#zsRadiusDrawer [data-zs-radius=heat][aria-pressed=true]{color:#512707;background:#ffe2bf;border-color:#c38b4a}
+.zsRadiusButtons [aria-pressed=true]::after{content:' ✓';font-weight:900}
+.zsRadiusHint,#zsRadiusStatus{font-size:.78rem;line-height:1.3;margin:6px 0 0}
+.zsPackRadius>.zsRadiusHint+button{margin-top:7px}
+#zsRadiusDrawer button:focus-visible{outline:2px solid #247856;outline-offset:2px}
 </style><!-- zone-pack-css:end --></head>
 <body>
 <div id="zsSplash" role="region" aria-label="Zone Sketch opening animation"><div class="zsSplashInner"><div class="zsSplashStage" aria-hidden="true"><canvas class="zsSplashCanvas"></canvas><div class="zsSplashMain"><img src="assets/startup/main-logo.png" width="1254" height="1254" alt="" fetchpriority="high"></div></div><div class="zsSplashName">ZONE SKETCH</div><div class="zsSplashSub">FIRE · INTRUDER · ACCESS CONTROL · CCTV</div><div class="zsSplashBy">By Will Flood</div></div></div>
@@ -1692,7 +1706,7 @@ body.additionalWork #cbBoardHint{white-space:normal;text-align:center;max-width:
 <div class="modal" id="floorModal"><div class="box"><h2>Add floor</h2><label>Floor name</label><div id="floorPresets" class="floorPresetList"></div><select id="floorPreset" hidden><option>Ground floor</option><option>First floor</option><option>Second floor</option><option>Third floor</option><option>Fourth floor</option><option>Basement</option><option>Mezzanine</option><option>Custom</option></select><input id="floorName" aria-label="Custom floor name" placeholder="e.g. West wing" maxlength="40" hidden><label for="floorCopy"><input id="floorCopy" type="checkbox" style="width:auto"> Copy current building layout</label><p class="small">Copies walls, doors, double doors, windows, shutters, stairs and room labels onto a blank plan. Zones, notes and the photo stay on the original floor.</p><div class="row"><button id="cancelFloor">Cancel</button><button id="saveFloor" class="primary">Add floor</button></div></div></div>
 <div class="backgroundBar" id="backgroundBar" hidden><label for="opacity">Picture opacity <input id="opacity" type="range" min="0" max="100" value="100"><output id="opacityValue">100%</output></label><button id="togglePicture">Hide picture</button><button id="cleanupPicture" class="planEdit">Clean up</button><button id="straightenPicture" class="planEdit">Perspective</button><small id="backgroundHelp">Opacity also applies to the exported PNG.</small></div>
 <div class="selectionBar" id="selectionBar" hidden><strong id="selectionText">0 items selected</strong><button class="primary" id="groupSelected">Make group</button><button id="ungroupSelected">Ungroup</button><button id="duplicateSelected">Duplicate</button><button id="rotateSelected">Rotate 90°</button><button id="mirrorSelected">Mirror ↔</button><button id="propertiesSelected">Properties</button><button id="deleteSelected">Delete selected</button><button id="clearSelection">Clear selection</button><small>Select a room/group to move it. Drag a blue corner handle to resize; the opposite corner stays fixed.</small></div>
-<div class="workspace" id="workspace"><aside class="side" id="zoneSide"><div class="sideHead"><h3>Zones</h3><button id="sideZoneCreate" class="sideZoneCreate" type="button" aria-label="Add zone" title="Add zone">＋ Zone</button><button id="closeZones" aria-label="Hide Zones panel" title="Hide Zones panel">‹</button></div><div id="zones" class="zoneList"></div><p class="help">Zone contains Box, Outline and Fill area. Building layout contains walls, boxes, outlines, circular rooms and room labels. Doors, double doors, windows, shutters and stairs are under Objects.</p></aside><div class="canvasWrap" id="wrap"><aside id="surveyFavouriteRail" aria-label="Survey device favourites"><div class="surveyFavouriteHead"><strong>Favourites</strong><button id="surveyFavouriteManager" aria-haspopup="true" title="Manage survey favourites">★</button></div><div id="surveyFavouriteButtons"></div></aside><canvas id="canvas"></canvas><div class="zoomDock" role="group" aria-label="Plan zoom"><button id="viewZoomOut" aria-label="Zoom out">−</button><input id="viewZoom" type="range" min="-1" max="5" step="0.01" value="0" aria-label="Zoom into centre"><button id="viewZoomIn" aria-label="Zoom in">+</button><output id="viewZoomValue" for="viewZoom">100%</output><button id="viewFit" title="Fit the whole plan">Fit</button><button id="canvasOptionsBtn" aria-haspopup="true" aria-label="Canvas options">⋯</button></div><div class="empty" id="empty"><strong>Start your site sketch</strong><p>Import a photo, PNG, JPG or PDF plan, or start a blank canvas and sketch the building yourself.</p><button id="emptyImport">Import floor plan</button><br><button class="secondary" id="emptyBlank">Start blank canvas</button></div><div id="hint" class="hint" hidden></div></div></div>
+<div class="workspace" id="workspace"><aside class="side" id="zoneSide"><div class="sideHead"><h3>Zones</h3><button id="sideZoneCreate" class="sideZoneCreate" type="button" aria-label="Add zone" title="Add zone">＋ Zone</button><button id="closeZones" aria-label="Hide Zones panel" title="Hide Zones panel">‹</button></div><div id="zones" class="zoneList"></div><p class="help">Zone contains Box, Outline and Fill area. Building layout contains walls, boxes, outlines, circular rooms and room labels. Doors, double doors, windows, shutters and stairs are under Objects.</p></aside><div class="canvasWrap" id="wrap"><aside id="surveyFavouriteRail" aria-label="Survey device favourites"><div class="surveyFavouriteHead"><strong>Favourites</strong><button id="surveyFavouriteManager" aria-haspopup="true" title="Manage survey favourites">★</button></div><div id="surveyFavouriteButtons"></div></aside><canvas id="canvas"></canvas><!-- zone-radius-ui:begin --><aside id="zsRadiusDrawer" aria-labelledby="zsRadiusTitle" hidden><div class="zsRadiusHeader"><strong id="zsRadiusTitle">Detector radius guides</strong><button id="zsRadiusClose" type="button" aria-label="Close radius guides">×</button></div><div id="zsRadiusControls"></div><p id="zsRadiusStatus" role="status" hidden></p></aside><!-- zone-radius-ui:end --><div class="zoomDock" role="group" aria-label="Plan zoom"><button id="viewZoomOut" aria-label="Zoom out">−</button><input id="viewZoom" type="range" min="-1" max="5" step="0.01" value="0" aria-label="Zoom into centre"><button id="viewZoomIn" aria-label="Zoom in">+</button><output id="viewZoomValue" for="viewZoom">100%</output><button id="viewFit" title="Fit the whole plan">Fit</button><button id="canvasOptionsBtn" aria-haspopup="true" aria-label="Canvas options">⋯</button></div><div class="empty" id="empty"><strong>Start your site sketch</strong><p>Import a photo, PNG, JPG or PDF plan, or start a blank canvas and sketch the building yourself.</p><button id="emptyImport">Import floor plan</button><br><button class="secondary" id="emptyBlank">Start blank canvas</button></div><div id="hint" class="hint" hidden></div></div></div>
 <nav id="surveyTools" aria-label="Survey tools"><button id="connectionCancel" hidden>Cancel connection</button><button id="accessRouteSave" hidden>Save route</button><button id="accessRouteUndo" hidden>Undo bend</button><button id="surveyGridDown" title="Make survey grid smaller">Grid −</button><button id="surveyMove" title="Show or hide the field grid; device snap stays on">Field grid · 100</button><button id="surveyGridUp" title="Make survey grid larger">Grid +</button><button id="surveySelect">Select / move</button><button id="surveyUndo">Undo</button><button id="surveyRedo">Redo</button><button id="surveyDelete">Delete</button><button id="surveyDevice">Add device</button><button id="surveySnap" disabled>Device snap · ON</button><button id="surveyRoom">Add room</button><button id="surveyNote">Add note</button></nav><footer class="tools"><button id="favouriteMenuBtn" aria-haspopup="true">★ Favourites</button><span id="favouriteButtons" aria-label="Favourite tools"></span><span class="divider"></span><span class="toolSection">DRAW</span><button id="zoneMenuBtn" class="menuTool active">Zone · Box</button><button id="layoutMenuBtn" class="menuTool">Building layout</button><button id="objectMenuBtn" class="menuTool">Objects · Door</button><button id="symbolMenuBtn" class="menuTool">Plan symbols</button><button id="systemToolsQuick" hidden>System tools</button><button id="detailMenuBtn" class="menuTool">Site details</button><button data-tool="note">＋ Note</button><button id="finish" hidden>Finish outline</button><span class="divider"></span><span class="toolSection">EDIT</span><button data-tool="select">↖ Select / Move</button><button data-tool="group">▣ Box select</button><button id="makeGroup" disabled>Group</button><button id="breakGroup" disabled>Ungroup</button><button data-tool="erase" class="danger">⌫ Delete</button><span class="divider"></span><span class="toolSection">VIEW</span><button id="moveModeBottom">✋ Move mode</button><button id="zoomOut">−</button><button id="zoomIn">＋</button><button id="fit">Fit</button><span class="divider"></span><span class="toolSection">HISTORY</span><button id="undo">↶ Undo</button><button id="redo">↷ Redo</button><span class="status" id="status"></span></footer>
 <div id="zoneMenu" class="toolPopup" aria-label="Zone tools"><h4>Zone</h4><div id="zoneMenuList"></div><div class="menuRow"><button id="zoneCreate">＋ Create zone</button></div><div class="menuSep"></div><div class="menuRow"><button data-menu-tool="rect">▭ Box</button><button data-menu-tool="poly">⬡ Outline</button><button data-menu-tool="fill">▨ Fill area</button></div></div>
 <div id="layoutMenu" class="toolPopup" aria-label="Building layout tools"><h4>Building layout</h4><div class="menuRow"><button data-menu-tool="wall">Wall</button><button id="existingCableTool" data-menu-tool="existingCable" hidden>Existing cable</button><button data-menu-tool="pen">Pen</button><button data-menu-tool="layoutRect">▭ Box</button><button data-menu-tool="layoutPoly">⬡ Outline</button><button data-menu-tool="layoutEllipse">◯ Circular room</button><button data-menu-tool="corridor">▯ Corridor</button><button data-menu-tool="layoutL">⌞ L-shaped room</button><button data-menu-tool="label">Room label</button><button data-menu-tool="trim">Trim / Extend</button><button data-menu-tool="wallEnds">● Edit wall ends</button><button data-menu-tool="joinWalls">Join wall gap</button><button data-menu-tool="splitWall">Split wall</button></div><div class="menuSep"></div><h4>Quick room names</h4><label class="symbolSizeLine roomLabelSizeLine"><span>Label size</span><input id="roomLabelScale" type="range" min="0.10" max="4" step="0.05" value="1" aria-label="Room label size"><output id="roomLabelScaleValue">100%</output></label><div class="menuRow"><button type="button" data-room-scale="0.25">25%</button><button type="button" data-room-scale="0.5">50%</button><button type="button" data-room-scale="1">100%</button></div><button type="button" id="applyRoomLabelSize">Apply size to this floor</button><div class="menuHint">Size applies to new room names. Apply it to existing room labels on this floor, or select one and use Properties → Size. Undo restores a floor-wide change.</div><div class="menuRow"><button data-room-name="Office">Office</button><button data-room-name="Store">Store</button><button data-room-name="Corridor">Corridor</button><button data-room-name="WC">WC</button><button data-room-name="Plant room">Plant room</button><button data-room-name="Custom">Custom…</button></div><div class="menuHint">Choose once, then tap multiple rooms to repeat the label.</div></div>
@@ -1717,7 +1731,7 @@ body.additionalWork #cbBoardHint{white-space:normal;text-align:center;max-width:
 <div id="favouriteMenu" class="toolPopup" aria-label="Choose favourite tools"><h4>Favourite tools</h4><div id="favouriteGrid" class="favouriteGrid"></div><div id="favouriteCount" class="favouriteCount"></div><div class="menuRow"><button id="resetFavourites">Reset defaults</button></div><div class="holdHint">Tip: press and hold a tool inside any menu to add or remove it from this bar.</div></div>
 <div id="surveyFavouriteMenu" class="toolPopup" aria-label="Survey device favourites"><h4>Survey favourites</h4><div class="menuRow"><button id="saveSurveyFavouriteManager">＋ Save current device</button></div><div id="surveyFavouriteManagerList" class="surveyFavouriteManageList"></div><div id="surveyFavouriteManagerCount" class="favouriteCount"></div><div class="holdHint">Up to 9 favourites. Each one remembers the device type, colour and size. Tap a side favourite to start placing it immediately.</div></div>
 <div id="settingsMenu" class="toolPopup" aria-label="Grid settings"><h4>Grid settings</h4><div id="drawingActions" class="menuRow"></div><div id="buildModeHelp" class="menuHint">Build mode ON keeps placing and moving separate. Turn it OFF on smaller plans to drag an existing zone while the current zone tool stays ready to place.</div><div id="drawingSliders"></div></div>
-<div id="canvasOptions" class="toolPopup" aria-label="Canvas options"><h4>Canvas</h4><div class="menuRow"><button id="rotateCanvas">Rotate floor 90°</button><button id="expandCanvas">Add space around plan</button></div><div class="menuHint">Rotation turns the current floor and background together. Add space creates a 25% border on each side. Both can be undone.</div><div class="menuSep"></div><h4>Optional floor scale</h4><p id="scaleStatus" class="menuHint" role="status">Not calibrated. Drawings remain usable without a scale.</p><div class="menuRow"><button type="button" id="scaleCalibrate">Calibrate · 2 points</button><button type="button" id="scaleMeasure">Measure distance</button><button type="button" id="scaleClear">Clear scale</button></div><div class="menuHint">Works for Fire, CCTV, Intruder and Access. Each floor is independent. Measurements are straight-line estimates; verify actual site dimensions.</div><div class="menuSep"></div><label for="surveyGridSize">Grid spacing</label><select id="surveyGridSize"><option value="2">Ultra fine · 2</option><option value="5">Extra fine · 5</option><option value="10">10</option><option value="20">20</option><option value="40">Fine · 40</option><option value="50">50</option><option value="100">100</option><option value="150">150</option><option value="200">Coarse · 200</option><option value="250">250</option></select></div><div id="exportMenu" class="toolPopup" aria-label="Export zone plan or site survey"><label for="pngQuality">PNG quality</label><select id="pngQuality" style="width:100%;padding:10px;border:1px solid #bfcbd7;border-radius:9px;margin:6px 0 10px"><option value="2">High resolution · 2×</option><option value="1">Standard · smaller file</option></select><div class="menuHint">High resolution redraws text and symbols at 2× detail. Very large plans are capped to keep exports manageable.</div><h4>Zone plan</h4><div class="menuRow"><button id="exportPng">Current floor PNG</button><button id="exportPdf" class="primary">All floors PDF</button></div><div id="planExportHint" class="menuHint">Zone plan export includes the coloured zones, zone legend and zone-plan symbols only.</div><div class="menuSep"></div><h4>Site survey</h4><div class="menuRow"><button id="exportSurveyPng">Current floor PNG</button><button id="exportSurveyPdf" class="primary">All floors PDF</button></div><div id="surveyExportHint" class="menuHint">Site survey export removes the zone colours and shows surveyed devices with device counts.</div><div class="menuSep"></div><div class="menuRow"><button id="exportBackup">Editable project</button></div></div>
+<div id="canvasOptions" class="toolPopup" aria-label="Canvas options"><h4>Canvas</h4><div class="menuRow"><button type="button" id="zsRadiusOpen" aria-controls="zsRadiusDrawer" aria-expanded="false" hidden>Detector radius guides</button></div><div class="menuRow"><button id="rotateCanvas">Rotate floor 90°</button><button id="expandCanvas">Add space around plan</button></div><div class="menuHint">Rotation turns the current floor and background together. Add space creates a 25% border on each side. Both can be undone.</div><div class="menuSep"></div><h4>Optional floor scale</h4><p id="scaleStatus" class="menuHint" role="status">Not calibrated. Drawings remain usable without a scale.</p><div class="menuRow"><button type="button" id="scaleCalibrate">Calibrate · 2 points</button><button type="button" id="scaleMeasure">Measure distance</button><button type="button" id="scaleClear">Clear scale</button></div><div class="menuHint">Works for Fire, CCTV, Intruder and Access. Each floor is independent. Measurements are straight-line estimates; verify actual site dimensions.</div><div class="menuSep"></div><label for="surveyGridSize">Grid spacing</label><select id="surveyGridSize"><option value="2">Ultra fine · 2</option><option value="5">Extra fine · 5</option><option value="10">10</option><option value="20">20</option><option value="40">Fine · 40</option><option value="50">50</option><option value="100">100</option><option value="150">150</option><option value="200">Coarse · 200</option><option value="250">250</option></select></div><div id="exportMenu" class="toolPopup" aria-label="Export zone plan or site survey"><label for="pngQuality">PNG quality</label><select id="pngQuality" style="width:100%;padding:10px;border:1px solid #bfcbd7;border-radius:9px;margin:6px 0 10px"><option value="2">High resolution · 2×</option><option value="1">Standard · smaller file</option></select><div class="menuHint">High resolution redraws text and symbols at 2× detail. Very large plans are capped to keep exports manageable.</div><h4>Zone plan</h4><div class="menuRow"><button id="exportPng">Current floor PNG</button><button id="exportPdf" class="primary">All floors PDF</button></div><div id="planExportHint" class="menuHint">Zone plan export includes the coloured zones, zone legend and zone-plan symbols only.</div><div class="menuSep"></div><h4>Site survey</h4><div class="menuRow"><button id="exportSurveyPng">Current floor PNG</button><button id="exportSurveyPdf" class="primary">All floors PDF</button></div><div id="surveyExportHint" class="menuHint">Site survey export removes the zone colours and shows surveyed devices with device counts.</div><div class="menuSep"></div><div class="menuRow"><button id="exportBackup">Editable project</button></div></div>
 <div id="batchDeviceModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="batchDeviceTitle"><div class="box"><div class="row"><h2 id="batchDeviceTitle">Add multiple devices</h2><button id="batchDeviceClose" type="button" aria-label="Close batch device list">Close</button></div><p id="batchDeviceHelp"></p><form id="batchDeviceForm"><div id="batchDeviceRows"></div><p id="batchDeviceError" role="alert"></p><div class="batchActions"><button id="batchDeviceCancel" type="button">Cancel</button><button id="batchDeviceAdd" class="primary" type="submit" disabled>Add devices</button></div></form></div></div>
 <div id="recordModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="recordTitle"><div class="box recordBox"><div class="row"><h2 id="recordTitle">Maps &amp; As-Fits</h2><button id="recordClose">Close</button></div><p>Record what you found, fitted or checked onsite. Issuing a snapshot does not verify its items or certify compliance.</p><fieldset><legend>Plan filter &amp; legend</legend><div id="recordFilters"></div><small>Filters affect the working view only. Exports and issued copies include all items.</small></fieldset><label>Engineer / issuer name<input id="recordActor" maxlength="48" autocomplete="name"></label><label>Item on current floor<select id="recordItem"></select></label><p id="recordIdentity"></p><label>Record state<select id="recordState"></select></label><label>Item record note<textarea id="recordItemNote" maxlength="1500" rows="2"></textarea></label><label class="recordCheck"><input id="recordConfirm" type="checkbox"> I checked this item and its recorded position / route onsite.</label><button id="recordSave" class="primary">Save item state</button><hr><h3>Revision &amp; issue</h3><label>Revision<input id="recordRevision" maxlength="32" placeholder="e.g. A01"></label><label>Revision / issue note<textarea id="recordNote" maxlength="1500" rows="3" placeholder="Describe changes, unverified items and any limitations"></textarea></label><p>Issued snapshots keep every floor, item state, route and photo at this moment. Proposed, removed and unverified items remain explicitly labelled.</p><div class="row"><button id="recordAddRevision">Save revision note</button><button id="recordIssue">Issue As-Fit snapshot</button><button id="recordCsv">Working records CSV</button></div><p id="recordMessage" role="status" aria-live="polite"></p><h3>Issued snapshots</h3><div id="recordIssues"></div><details><summary>Revision history (latest 60; full history in CSV / backup)</summary><div id="recordHistory"></div></details></div></div>
 <div id="detailsModal" class="modal"><div class="box"><h2>Drawing details</h2><label>Drawing reference<input id="drawingRef" maxlength="32" placeholder="e.g. SCH-001"></label><label>Revision<input id="revision" maxlength="12" placeholder="e.g. A"></label><label>Surveyed by<input id="surveyedBy" maxlength="48"></label><label>Survey date<input id="surveyDate" type="date"></label><div class="row"><button id="detailsCancel">Cancel</button><button id="detailsSave" class="primary">Save</button></div></div></div>
@@ -3933,27 +3947,96 @@ function checkCoverage(data=state, image=img, system=state.systemType, forceInst
  if(isCctv)for(const r of Coverage.checkCctv({areas:applicable,cameras:survey.filter(o=>isCameraType(o.type)).map(o=>({...o,coverage:cctvCoverage(o)})),walls:data.walls,floor}))results.set(r.id,r);
  return list.map(a=>({area:a,result:results.get(a.id)||{status:a.key===key?'not-assessed':'needs-review',reason:a.key===key?'Detector layout checking is off.':'The plan or scale changed. Re-mark the area before relying on a check.',point:{x:a.x+a.width/2,y:a.y+a.height/2},markers:[]}}));
 }
+const radiusDrawer=$('zsRadiusDrawer'),radiusControls=$('zsRadiusControls'),radiusStatus=$('zsRadiusStatus'),radiusOpen=$('zsRadiusOpen');
+let radiusContext=null;
+// Portal above the canvas so a short phone drawing area cannot crop the controls.
+document.body.append(radiusDrawer);
+const radiusActive=type=>state.coverageSettings?.radiusGuides?.[type]===true;
+function reflectRadius(container){
+ for(const b of container.querySelectorAll('[data-zs-radius]'))b.setAttribute('aria-pressed',String(radiusActive(b.dataset.zsRadius)));
+ const preview=container.querySelector('[data-radius-preview]');
+ if(preview)preview.hidden=!img||!planScaleCalibration()||!detectorGuides.some(g=>radiusActive(g.type));
+}
+function radiusCalibrate(){
+ if(p.open){p.close();returnFocus=null}
+ shutRadius(false);beginScalePick('calibrate');
+}
+function mountRadius(container,quick=false){
+ const cal=img&&planScaleCalibration();
+ const controls=group(container);controls.classList.add('zsRadiusButtons');
+ for(const g of detectorGuides){
+  const b=add(controls,'button',g.name+' '+profile[g.type].maxDistanceM+' m');
+  b.type='button';b.setAttribute('aria-label',b.textContent);b.dataset.zsRadius=g.type;b.disabled=!cal;
+  b.onclick=async()=>{
+   if(!img||!planScaleCalibration()||state.systemType!=='fire')return;
+   const settings=state.coverageSettings||{},id=currentProject,floor=state.activeFloor;
+   state.coverageSettings={...settings,radiusGuides:{...settings.radiusGuides,[g.type]:!radiusActive(g.type)}};
+   reflectRadius(container);draw();persist();
+   if(!await saveNow()&&id===currentProject&&floor===state.activeFloor){
+    const msg='The guides changed but could not be saved on this device.';
+    if(quick){radiusStatus.textContent=msg;radiusStatus.hidden=false}else if(p.open)status.textContent=msg;
+   }
+  };
+ }
+ if(!cal){
+  add(container,'p',img?'Set the floor scale to use these guides.':'Open a floor plan to use these guides.','zsRadiusHint');
+  if(img)action(container,'Calibrate floor',radiusCalibrate);
+ }else{
+  add(container,'p','Spacing guides only. Rings ignore walls.','zsRadiusHint');
+  if(!quick){const jump=action(container,'View radius guides on plan',()=>{p.close();returnFocus=null;draw()});jump.dataset.radiusPreview='true'}
+ }
+ reflectRadius(container);
+}
+function positionRadius(){
+ if(radiusDrawer.hidden)return;
+ const box=wrap.getBoundingClientRect(),dock=$('canvasOptionsBtn').closest('.zoomDock').getBoundingClientRect();
+ const {width,height}=radiusDrawer.getBoundingClientRect(),vw=document.documentElement.clientWidth,vh=window.innerHeight,pad=8;
+ const left=Math.max(pad,Math.min(vw-width-pad,box.right-width-pad));
+ const above=dock.top-height-pad,below=dock.bottom+pad;
+ const preferred=above>=box.top+pad?above:below+height<=vh-pad?below:above;
+ const top=Math.max(pad,Math.min(vh-height-pad,preferred));
+ const x=Math.round(left)+'px',y=Math.round(top)+'px';
+ if(radiusDrawer.style.left!==x)radiusDrawer.style.left=x;
+ if(radiusDrawer.style.top!==y)radiusDrawer.style.top=y;
+}
+function showRadius(){
+ if(!currentProject||state.systemType!=='fire'||draft)return;
+ closeToolMenus();
+ radiusContext={project:currentProject,floor:state.activeFloor,survey:surveyMode,scaled:!!(img&&planScaleCalibration()),hasPlan:!!img};
+ radiusControls.replaceChildren();radiusStatus.hidden=true;
+ mountRadius(radiusControls,true);
+ radiusDrawer.hidden=false;radiusOpen.setAttribute('aria-expanded','true');positionRadius();
+ (radiusControls.querySelector('button:not(:disabled)')||$('zsRadiusClose')).focus({preventScroll:true});
+}
+function shutRadius(restore=false){
+ if(radiusDrawer.hidden)return;
+ radiusDrawer.hidden=true;radiusOpen.setAttribute('aria-expanded','false');radiusContext=null;
+ if(restore)$('canvasOptionsBtn').focus({preventScroll:true});
+}
+function syncRadiusMenu(){
+ const hide=!currentProject||state.systemType!=='fire';if(radiusOpen.hidden!==hide)radiusOpen.hidden=hide;
+ if(radiusContext&&(currentProject!==radiusContext.project||state.activeFloor!==radiusContext.floor||surveyMode!==radiusContext.survey||state.systemType!=='fire'||!$('projectsHome').hidden||!$('circuitBuilder').hidden))shutRadius();
+ if(radiusContext&&(radiusContext.scaled!==!!(img&&planScaleCalibration())||radiusContext.hasPlan!==!!img)){
+  radiusContext.scaled=!!(img&&planScaleCalibration());radiusContext.hasPlan=!!img;
+  radiusControls.replaceChildren();mountRadius(radiusControls,true);
+ }
+ positionRadius();
+}
+radiusOpen.onclick=showRadius;
+window.addEventListener('resize',positionRadius);
+window.addEventListener('scroll',positionRadius,{passive:true});
+$('canvasOptionsBtn').addEventListener('click',syncRadiusMenu);
+$('zsRadiusClose').onclick=()=>shutRadius(true);
+radiusDrawer.addEventListener('keydown',e=>{if(e.key===' '||e.key==='Enter')e.stopPropagation()});
+window.addEventListener('keydown',e=>{
+ if(e.key==='Escape'&&!radiusDrawer.hidden&&!p.open){e.preventDefault();e.stopImmediatePropagation();shutRadius(true)}
+},{capture:true});
+document.addEventListener('pointerdown',e=>{
+ if(!radiusDrawer.hidden&&!e.target.closest('#wrap')&&!e.target.closest('#canvasOptions')&&!e.target.closest('#zsRadiusDrawer'))shutRadius();
+},{capture:true});
 function detectorGuideControls(){
  const panel=add(body,'section',undefined,'zsPackRadius');
- add(panel,'h3','Detector radius guides');
- add(panel,'p','Visual spacing guides only. Circles are not clipped to walls and do not show actual detection coverage.');
- const cal=img&&planScaleCalibration(), controls=group(panel);
- for(const g of detectorGuides){
-  const on=state.coverageSettings?.radiusGuides?.[g.type]===true;
-  const b=action(controls,g.name+' '+profile[g.type].maxDistanceM+' m',async()=>{
-   const settings=state.coverageSettings||{};
-   state.coverageSettings={...settings,radiusGuides:{...settings.radiusGuides,[g.type]:!on}};
-   persist();draw();
-   const ok=await saveNow();render();
-   if(!ok)status.textContent='The view changed, but the radius settings could not be saved locally.';
-   const current=p.querySelector('[data-zs-radius="'+g.type+'"]');if(current&&!current.disabled)current.focus();
-  });
-  b.dataset.zsRadius=g.type;
-  b.setAttribute('aria-pressed',String(on));b.disabled=!cal;
- }
- if(!cal)add(panel,'p','Calibrate this floor in metres first.');
- else if(detectorGuides.some(g=>state.coverageSettings?.radiusGuides?.[g.type]===true))
-  action(panel,'View radius guides on plan',()=>{p.close();draw()});
+ add(panel,'h3','Detector radius guides');mountRadius(panel);
 }
 function drawDetectorGuides(ctx,map){
  if(!img||state.systemType!=='fire'||state.layers?.symbols===false)return;
@@ -3970,12 +4053,14 @@ function drawDetectorGuides(ctx,map){
   const radius=profile[g.type].maxDistanceM*cal.pixelsPerMetre*v.s;
   if(!Number.isFinite(radius)||radius<=0)continue;
   ctx.lineWidth=1.5;ctx.strokeStyle=g.stroke;ctx.fillStyle=g.fill;ctx.setLineDash(g.dash);
+  ctx.beginPath();let hasArc=false;
   for(const d of plotted){
    if(d.type!==g.type||!Number.isFinite(d.x)||!Number.isFinite(d.y))continue;
    const center=map(d);
    if(center.x+radius<0||center.y+radius<0||center.x-radius>canvas.clientWidth||center.y-radius>canvas.clientHeight)continue;
-   ctx.beginPath();ctx.arc(center.x,center.y,radius,0,Math.PI*2);ctx.fill();ctx.stroke();
+   ctx.moveTo(center.x+radius,center.y);ctx.arc(center.x,center.y,radius,0,Math.PI*2);hasArc=true;
   }
+  if(hasArc){ctx.fill();ctx.stroke()}
  }
  ctx.restore();
 }
@@ -4072,6 +4157,7 @@ function areaDetails(a){
  action(btns,'Cancel',render);
 }
 globalThis.zsPackPaint=(ctx,map)=>{
+ syncRadiusMenu();
  if(!draft)drawDetectorGuides(ctx,map);
  if(overlay&&!draft&&['fire','cctv'].includes(state.systemType)){
   // Recompute once per edit/area/settings signature, not on every pan or zoom frame.
@@ -4140,7 +4226,7 @@ function render(){status.textContent='';body.replaceChildren();p.querySelectorAl
 function open(next='spec',remember=true){
  if(!currentProject)return;
  if(remember)returnFocus=document.activeElement;
- closeToolMenus();tab=next;render();
+ shutRadius(false);closeToolMenus();tab=next;render();
  if(!p.open)p.showModal();
 }
 $('zsPackOpen').onclick=()=>open();

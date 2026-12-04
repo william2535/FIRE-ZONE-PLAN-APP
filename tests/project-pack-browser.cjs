@@ -15,7 +15,7 @@ const hook=`window.packProbe={get:clone,screen:screenPoint,changed,ready:()=>pro
   syncFloor();const id=state.activeFloor;state.floors.push({id:'radius-upper',name:'Upper floor',data:{...fresh(),image:blankImage(1200,800),isBlank:true}});
   await showFloor('radius-upper');return id;
  },
- showFloor,
+ showFloor,setSurveyMode,
  async start(systemType='fire'){
   const p=fresh();p.site='Test depot';p.systemType=systemType;p.meta={...p.meta,drawingRef:'D-04',revision:'P01'};
   p.image=blankImage(1200,800);p.isBlank=true;
@@ -97,7 +97,42 @@ const server=http.createServer((req,res)=>{
   await b('Smoke 7.5 m').click();await waitPressed('[data-zs-radius=smoke]','false');
   assert.deepEqual((await rings()).map(a=>a.color),['#a6510c']);
   await b('View radius guides on plan').click();await pack.waitFor({state:'hidden'});
+  const drawer=page.locator('#zsRadiusDrawer');
+  const canvasMenu=page.getByRole('button',{name:'Canvas options',exact:true});
+  const openGuides=async()=>{await canvasMenu.click();await page.locator('#zsRadiusOpen').click();await drawer.waitFor({state:'visible'})};
+  const exactGuide=name=>drawer.getByRole('button',{name,exact:true});
+  await page.setViewportSize({width:320,height:580});
+  await openGuides();
+  const mobile=await drawer.boundingBox();
+  if(process.env.ZONE_RADIUS_SCREENSHOT)await page.screenshot({path:process.env.ZONE_RADIUS_SCREENSHOT});
+  assert(mobile.x>=0&&mobile.x+mobile.width<=321&&mobile.height<190&&mobile.y>=0&&mobile.y+mobile.height<=580,JSON.stringify(mobile));
+  const inner=await drawer.evaluate(e=>[e.scrollHeight,e.clientHeight]);assert(inner[0]<=inner[1]+1,'Radius panel is cropped: '+inner.join('/'));
+  assert((await exactGuide('Smoke 7.5 m').boundingBox()).height>=44);
+  assert.equal(await exactGuide('Heat 5.3 m').getAttribute('aria-pressed'),'true');
+  await exactGuide('Smoke 7.5 m').click();
+  assert.equal(await exactGuide('Smoke 7.5 m').getAttribute('aria-pressed'),'true');
+  assert.equal((await rings()).length,3);
+  assert.equal(await pack.isVisible(),false);
+  await page.getByRole('button',{name:'Zoom in',exact:true}).first().click();
+  assert((await rings()).every(x=>[7.5,5.3].some(m=>Math.abs(x.m-m)<1e-8)),'Zoom changed the real-world ring size');
+  await exactGuide('Smoke 7.5 m').click();
+  await page.keyboard.press('Escape');await drawer.waitFor({state:'hidden'});
+  assert.equal(await canvasMenu.evaluate(e=>e===document.activeElement),true);
+  assert.equal((await rings()).length,1);
+  await openGuides();await page.evaluate(()=>packProbe.setSurveyMode(true));await drawer.waitFor({state:'hidden'});
+  await openGuides();assert.equal(await exactGuide('Heat 5.3 m').getAttribute('aria-pressed'),'true');
+  await drawer.getByRole('button',{name:'Close radius guides'}).click();
+  await page.evaluate(()=>packProbe.setSurveyMode(false));
+  await page.setViewportSize({width:390,height:844});
+  await page.locator('#viewFit').click();
   const previous=await page.evaluate(()=>packProbe.otherFloor());
+  await openGuides();
+  assert.equal(await exactGuide('Smoke 7.5 m').isDisabled(),true);
+  await exactGuide('Calibrate floor').click();await drawer.waitFor({state:'hidden'});
+  await tap({x:.2,y:.45});await tap({x:.42,y:.45});
+  await page.locator('#scaleModal').waitFor({state:'visible'});
+  await page.locator('#scaleCancel').click();
+
   await open();await tab('Coverage');
   assert.equal(await b('Smoke 7.5 m').isDisabled(),true);assert.equal(await b('Heat 5.3 m').isDisabled(),true);
   assert.deepEqual(await rings(),[]);
@@ -140,6 +175,7 @@ const server=http.createServer((req,res)=>{
   saved=await page.evaluate(()=>packProbe.get().projectPack);
   assert.equal(saved.acceptedQuotes[0].totalPence,4215);assert.equal(saved.approvedDesign.revision,'A01');assert.equal((await page.evaluate(()=>packProbe.get())).coverageSettings.radiusGuides.heat,true);
   await page.evaluate(()=>packProbe.start('cctv'));
+  await canvasMenu.click();assert.equal(await page.locator('#zsRadiusOpen').isVisible(),false);await canvasMenu.click();
   assert.equal(await page.evaluate(()=>packProbe.get().systemType),'cctv');
   await page.setViewportSize({width:1320,height:900});
   await open();await tab('Coverage');

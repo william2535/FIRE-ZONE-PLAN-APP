@@ -180,27 +180,96 @@ function checkCoverage(data=state, image=img, system=state.systemType, forceInst
  if(isCctv)for(const r of Coverage.checkCctv({areas:applicable,cameras:survey.filter(o=>isCameraType(o.type)).map(o=>({...o,coverage:cctvCoverage(o)})),walls:data.walls,floor}))results.set(r.id,r);
  return list.map(a=>({area:a,result:results.get(a.id)||{status:a.key===key?'not-assessed':'needs-review',reason:a.key===key?'Detector layout checking is off.':'The plan or scale changed. Re-mark the area before relying on a check.',point:{x:a.x+a.width/2,y:a.y+a.height/2},markers:[]}}));
 }
+const radiusDrawer=$('zsRadiusDrawer'),radiusControls=$('zsRadiusControls'),radiusStatus=$('zsRadiusStatus'),radiusOpen=$('zsRadiusOpen');
+let radiusContext=null;
+// Portal above the canvas so a short phone drawing area cannot crop the controls.
+document.body.append(radiusDrawer);
+const radiusActive=type=>state.coverageSettings?.radiusGuides?.[type]===true;
+function reflectRadius(container){
+ for(const b of container.querySelectorAll('[data-zs-radius]'))b.setAttribute('aria-pressed',String(radiusActive(b.dataset.zsRadius)));
+ const preview=container.querySelector('[data-radius-preview]');
+ if(preview)preview.hidden=!img||!planScaleCalibration()||!detectorGuides.some(g=>radiusActive(g.type));
+}
+function radiusCalibrate(){
+ if(p.open){p.close();returnFocus=null}
+ shutRadius(false);beginScalePick('calibrate');
+}
+function mountRadius(container,quick=false){
+ const cal=img&&planScaleCalibration();
+ const controls=group(container);controls.classList.add('zsRadiusButtons');
+ for(const g of detectorGuides){
+  const b=add(controls,'button',g.name+' '+profile[g.type].maxDistanceM+' m');
+  b.type='button';b.setAttribute('aria-label',b.textContent);b.dataset.zsRadius=g.type;b.disabled=!cal;
+  b.onclick=async()=>{
+   if(!img||!planScaleCalibration()||state.systemType!=='fire')return;
+   const settings=state.coverageSettings||{},id=currentProject,floor=state.activeFloor;
+   state.coverageSettings={...settings,radiusGuides:{...settings.radiusGuides,[g.type]:!radiusActive(g.type)}};
+   reflectRadius(container);draw();persist();
+   if(!await saveNow()&&id===currentProject&&floor===state.activeFloor){
+    const msg='The guides changed but could not be saved on this device.';
+    if(quick){radiusStatus.textContent=msg;radiusStatus.hidden=false}else if(p.open)status.textContent=msg;
+   }
+  };
+ }
+ if(!cal){
+  add(container,'p',img?'Set the floor scale to use these guides.':'Open a floor plan to use these guides.','zsRadiusHint');
+  if(img)action(container,'Calibrate floor',radiusCalibrate);
+ }else{
+  add(container,'p','Spacing guides only. Rings ignore walls.','zsRadiusHint');
+  if(!quick){const jump=action(container,'View radius guides on plan',()=>{p.close();returnFocus=null;draw()});jump.dataset.radiusPreview='true'}
+ }
+ reflectRadius(container);
+}
+function positionRadius(){
+ if(radiusDrawer.hidden)return;
+ const box=wrap.getBoundingClientRect(),dock=$('canvasOptionsBtn').closest('.zoomDock').getBoundingClientRect();
+ const {width,height}=radiusDrawer.getBoundingClientRect(),vw=document.documentElement.clientWidth,vh=window.innerHeight,pad=8;
+ const left=Math.max(pad,Math.min(vw-width-pad,box.right-width-pad));
+ const above=dock.top-height-pad,below=dock.bottom+pad;
+ const preferred=above>=box.top+pad?above:below+height<=vh-pad?below:above;
+ const top=Math.max(pad,Math.min(vh-height-pad,preferred));
+ const x=Math.round(left)+'px',y=Math.round(top)+'px';
+ if(radiusDrawer.style.left!==x)radiusDrawer.style.left=x;
+ if(radiusDrawer.style.top!==y)radiusDrawer.style.top=y;
+}
+function showRadius(){
+ if(!currentProject||state.systemType!=='fire'||draft)return;
+ closeToolMenus();
+ radiusContext={project:currentProject,floor:state.activeFloor,survey:surveyMode,scaled:!!(img&&planScaleCalibration()),hasPlan:!!img};
+ radiusControls.replaceChildren();radiusStatus.hidden=true;
+ mountRadius(radiusControls,true);
+ radiusDrawer.hidden=false;radiusOpen.setAttribute('aria-expanded','true');positionRadius();
+ (radiusControls.querySelector('button:not(:disabled)')||$('zsRadiusClose')).focus({preventScroll:true});
+}
+function shutRadius(restore=false){
+ if(radiusDrawer.hidden)return;
+ radiusDrawer.hidden=true;radiusOpen.setAttribute('aria-expanded','false');radiusContext=null;
+ if(restore)$('canvasOptionsBtn').focus({preventScroll:true});
+}
+function syncRadiusMenu(){
+ const hide=!currentProject||state.systemType!=='fire';if(radiusOpen.hidden!==hide)radiusOpen.hidden=hide;
+ if(radiusContext&&(currentProject!==radiusContext.project||state.activeFloor!==radiusContext.floor||surveyMode!==radiusContext.survey||state.systemType!=='fire'||!$('projectsHome').hidden||!$('circuitBuilder').hidden))shutRadius();
+ if(radiusContext&&(radiusContext.scaled!==!!(img&&planScaleCalibration())||radiusContext.hasPlan!==!!img)){
+  radiusContext.scaled=!!(img&&planScaleCalibration());radiusContext.hasPlan=!!img;
+  radiusControls.replaceChildren();mountRadius(radiusControls,true);
+ }
+ positionRadius();
+}
+radiusOpen.onclick=showRadius;
+window.addEventListener('resize',positionRadius);
+window.addEventListener('scroll',positionRadius,{passive:true});
+$('canvasOptionsBtn').addEventListener('click',syncRadiusMenu);
+$('zsRadiusClose').onclick=()=>shutRadius(true);
+radiusDrawer.addEventListener('keydown',e=>{if(e.key===' '||e.key==='Enter')e.stopPropagation()});
+window.addEventListener('keydown',e=>{
+ if(e.key==='Escape'&&!radiusDrawer.hidden&&!p.open){e.preventDefault();e.stopImmediatePropagation();shutRadius(true)}
+},{capture:true});
+document.addEventListener('pointerdown',e=>{
+ if(!radiusDrawer.hidden&&!e.target.closest('#wrap')&&!e.target.closest('#canvasOptions')&&!e.target.closest('#zsRadiusDrawer'))shutRadius();
+},{capture:true});
 function detectorGuideControls(){
  const panel=add(body,'section',undefined,'zsPackRadius');
- add(panel,'h3','Detector radius guides');
- add(panel,'p','Visual spacing guides only. Circles are not clipped to walls and do not show actual detection coverage.');
- const cal=img&&planScaleCalibration(), controls=group(panel);
- for(const g of detectorGuides){
-  const on=state.coverageSettings?.radiusGuides?.[g.type]===true;
-  const b=action(controls,g.name+' '+profile[g.type].maxDistanceM+' m',async()=>{
-   const settings=state.coverageSettings||{};
-   state.coverageSettings={...settings,radiusGuides:{...settings.radiusGuides,[g.type]:!on}};
-   persist();draw();
-   const ok=await saveNow();render();
-   if(!ok)status.textContent='The view changed, but the radius settings could not be saved locally.';
-   const current=p.querySelector('[data-zs-radius="'+g.type+'"]');if(current&&!current.disabled)current.focus();
-  });
-  b.dataset.zsRadius=g.type;
-  b.setAttribute('aria-pressed',String(on));b.disabled=!cal;
- }
- if(!cal)add(panel,'p','Calibrate this floor in metres first.');
- else if(detectorGuides.some(g=>state.coverageSettings?.radiusGuides?.[g.type]===true))
-  action(panel,'View radius guides on plan',()=>{p.close();draw()});
+ add(panel,'h3','Detector radius guides');mountRadius(panel);
 }
 function drawDetectorGuides(ctx,map){
  if(!img||state.systemType!=='fire'||state.layers?.symbols===false)return;
@@ -217,12 +286,14 @@ function drawDetectorGuides(ctx,map){
   const radius=profile[g.type].maxDistanceM*cal.pixelsPerMetre*v.s;
   if(!Number.isFinite(radius)||radius<=0)continue;
   ctx.lineWidth=1.5;ctx.strokeStyle=g.stroke;ctx.fillStyle=g.fill;ctx.setLineDash(g.dash);
+  ctx.beginPath();let hasArc=false;
   for(const d of plotted){
    if(d.type!==g.type||!Number.isFinite(d.x)||!Number.isFinite(d.y))continue;
    const center=map(d);
    if(center.x+radius<0||center.y+radius<0||center.x-radius>canvas.clientWidth||center.y-radius>canvas.clientHeight)continue;
-   ctx.beginPath();ctx.arc(center.x,center.y,radius,0,Math.PI*2);ctx.fill();ctx.stroke();
+   ctx.moveTo(center.x+radius,center.y);ctx.arc(center.x,center.y,radius,0,Math.PI*2);hasArc=true;
   }
+  if(hasArc){ctx.fill();ctx.stroke()}
  }
  ctx.restore();
 }
@@ -319,6 +390,7 @@ function areaDetails(a){
  action(btns,'Cancel',render);
 }
 globalThis.zsPackPaint=(ctx,map)=>{
+ syncRadiusMenu();
  if(!draft)drawDetectorGuides(ctx,map);
  if(overlay&&!draft&&['fire','cctv'].includes(state.systemType)){
   // Recompute once per edit/area/settings signature, not on every pan or zoom frame.
@@ -387,7 +459,7 @@ function render(){status.textContent='';body.replaceChildren();p.querySelectorAl
 function open(next='spec',remember=true){
  if(!currentProject)return;
  if(remember)returnFocus=document.activeElement;
- closeToolMenus();tab=next;render();
+ shutRadius(false);closeToolMenus();tab=next;render();
  if(!p.open)p.showModal();
 }
 $('zsPackOpen').onclick=()=>open();
