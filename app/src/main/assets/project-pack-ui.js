@@ -653,7 +653,120 @@ function stopArea(reopen=false){
  if(reopen)open('coverage',false);
 }
 $('zsPackCancelArea').onclick=()=>stopArea(true);
+// Quick Place is a reversible proposal, not a certification or installed record.
+let quickPlace=null;
+const qpOpen=document.createElement('button');
+qpOpen.type='button';qpOpen.id='zsFireQuickPlace';qpOpen.textContent='Quick Place detectors';qpOpen.hidden=true;
+$('symbolMenu').append(qpOpen);
+const qpBar=add(document.body,'section',undefined,'zsQuickPlaceBar');
+qpBar.id='zsFireQuickPlaceBar';qpBar.setAttribute('aria-label','Quick Place detectors');qpBar.hidden=true;
+const qpTop=add(qpBar,'div',undefined,'zsQuickPlaceRow');
+const qpLabel=add(qpTop,'label','Detector');
+const qpPick=add(qpLabel,'select');qpPick.setAttribute('aria-label','Quick Place detector');
+for(const g of detectorGuides){const o=add(qpPick,'option',g.name+' · '+profile[g.type].maxDistanceM+' m radius');o.value=g.type}
+const qpCancel=add(qpTop,'button','Cancel');qpCancel.type='button';
+const qpHint=add(qpBar,'p');qpHint.setAttribute('role','status');
+const qpNote=add(qpBar,'p','Draft layout for one clear, flat-ceiling room. Review detector suitability, obstructions and installation clearances separately.','zsQuickPlaceNote');
+const qpActions=add(qpBar,'div',undefined,'zsQuickPlaceRow');
+const qpAgain=add(qpActions,'button','Redraw'),qpConfirm=add(qpActions,'button','Add detectors','primary');
+qpAgain.type=qpConfirm.type='button';qpActions.hidden=true;
+const quickIsCurrent=()=>!!(quickPlace&&img&&surveyMode&&state.systemType==='fire'&&quickPlace.project===currentProject&&quickPlace.floor===state.activeFloor);
+function closeQuickPlace(redraw=true){
+ if(!quickPlace)return;
+ quickPlace=null;qpBar.hidden=true;qpActions.hidden=true;
+ if(redraw)draw();
+}
+function resetQuickPlace(){
+ if(!quickIsCurrent())return closeQuickPlace();
+ Object.assign(quickPlace,{pointer:null,start:null,end:null,proposal:null});qpActions.hidden=true;
+ qpHint.textContent='Drag from one inside corner of the room to the opposite corner.';draw();
+}
+qpOpen.onclick=()=>{
+ if(!surveyMode||state.systemType!=='fire'||!img)return;
+ closeToolMenus();
+ if(!planScaleCalibration()){uiNotice('Set the floor scale first','Tap ⋯ next to Fit, then Calibrate · 2 points. Quick Place needs a real scale.');return}
+ if(state.layers?.symbols===false||state.locks?.symbols){uiNotice('Show and unlock devices','Turn on the Symbols layer and unlock it before placing detectors.');return}
+ if(draft)stopArea();
+ shutRadius(false);
+ quickPlace={project:currentProject,floor:state.activeFloor,type:['smoke','heat'].includes(symbolStamp)?symbolStamp:'smoke',scale:symbolStampScale,color:symbolColor};
+ qpPick.value=quickPlace.type;qpBar.hidden=false;resetQuickPlace();
+};
+qpCancel.onclick=()=>closeQuickPlace();
+qpAgain.onclick=resetQuickPlace;
+qpPick.onchange=()=>{if(quickIsCurrent()){quickPlace.type=qpPick.value;if(quickPlace.proposal)reviewQuickPlace();else resetQuickPlace()}};
+function quickBox(d){
+ if(!d.start||!d.end)return null;
+ return {x:Math.min(d.start.x,d.end.x),y:Math.min(d.start.y,d.end.y),width:Math.abs(d.start.x-d.end.x),height:Math.abs(d.start.y-d.end.y)};
+}
+const qpErrors={scale:'Set the floor scale before using Quick Place.',area:'Drag a larger rectangle inside the plan (at least 1 m wide and long).',walls:'Some traced boundaries need review. Check the walls before using Quick Place.',partition:'A traced boundary crosses the selection. Draw one clear room at a time.',detectors:'This area already has a detector. Use the radius guides to check the existing layout.',limit:'That area needs more than 100 detectors. Select a smaller area.'};
+function quickProposal(d){
+ const cal=planScaleCalibration(),radiusM=profile[d.type]?.maxDistanceM;
+ const walls=[...(state.walls||[]),...['doors','windows','shutters'].flatMap(k=>(state[k]||[]).map(o=>({a:o.a,b:o.b})))];
+ const detectorType=t=>['smoke','heat','beam','fireMulti','fireOptical','fireHeat','fireFixedHeat','fireRateHeat','fireIon','fireFlame','fireDuct','fireCo','fireAspirating'].includes(t)||/detector|multi.sensor|aspirat/i.test(symbolNames[t]||'');
+ const detectors=symbolsForMode(state.symbols,'survey').filter(o=>usable(o)&&detectorType(o.type));
+ return Coverage.layoutFireDetectors({area:quickBox(d),floor:{width:img.width,height:img.height,metresPerPixel:cal?.metresPerPixel},radiusM,walls,detectors});
+}
+function reviewQuickPlace(){
+ if(!quickIsCurrent())return closeQuickPlace();const d=quickPlace;
+ d.proposal=quickProposal(d);qpActions.hidden=false;
+ const r=d.proposal,label=d.type==='heat'?'heat':'smoke';
+ qpConfirm.disabled=!r.ok;
+ qpHint.textContent=r.ok?r.points.length+' '+label+' detector'+(r.points.length===1?'':'s')+' · '+r.cols+' × '+r.rows+' · '+profile[d.type].maxDistanceM+' m radius.':qpErrors[r.reason];
+ draw();
+}
+qpConfirm.onclick=()=>{
+ if(!quickIsCurrent())return closeQuickPlace();
+ const d=quickPlace;if(!d.proposal?.ok)return;
+ if(state.layers?.symbols===false||state.locks?.symbols){qpHint.textContent='Show and unlock the Symbols layer before adding.';return}
+ const r=quickProposal(d);if(!r.ok){reviewQuickPlace();return}
+ push();
+ const now=new Date().toISOString();
+ state.symbols.push(...r.points.map(p=>({...p,id:uid(),type:d.type,scope:'survey',color:d.color,scale:d.scale,rotation:0,quickPlaceExact:true,group:null,recordState:{state:'proposed',updatedAt:now,updatedBy:''}})));
+ const settings=state.coverageSettings||{};
+ state.coverageSettings={...settings,radiusGuides:{...settings.radiusGuides,[d.type]:true}};
+ closeQuickPlace(false);changed();setHint(r.points.length+' proposed detectors added. '+(settings.installed?'Turn off Installed only in Coverage to show their radius guides.':'Radius guides are on for review.'));
+};
+function quickPointer(e){
+ e.preventDefault();e.stopImmediatePropagation();
+ if(!quickIsCurrent())return closeQuickPlace();
+ const d=quickPlace;
+ if(e.type==='pointerdown'){
+  if(!e.isPrimary||e.button!==0||d.pointer!==null)return;
+  const bounds=canvas.getBoundingClientRect(),v=transform(),x=(e.clientX-bounds.left-v.ox)/(img.width*v.s),y=(e.clientY-bounds.top-v.oy)/(img.height*v.s);
+  if(x<0||x>1||y<0||y>1){qpHint.textContent='Start the drag inside the floor plan.';return}
+  d.pointer=e.pointerId;d.start={x,y};d.end={x,y};d.proposal=null;qpActions.hidden=true;
+  canvas.setPointerCapture(e.pointerId);draw();return;
+ }
+ if(d.pointer!==e.pointerId)return;
+ if(e.type==='pointercancel'){resetQuickPlace();return}
+ if(e.type==='pointermove'){d.end=point(e.clientX,e.clientY);draw();return}
+ if(e.type==='pointerup'){
+  d.pointer=null;d.end=point(e.clientX,e.clientY);
+  targetTap={x:e.clientX,y:e.clientY,until:performance.now()+450};reviewQuickPlace();
+ }
+}
+function paintQuickPlace(ctx,map){
+ qpOpen.hidden=!surveyMode||state.systemType!=='fire';
+ if(!quickPlace)return;
+ if(!quickIsCurrent()){closeQuickPlace(false);return}
+ const d=quickPlace,box=quickBox(d);if(!box)return;
+ const a=map(box),b=map({x:box.x+box.width,y:box.y+box.height}),w=b.x-a.x,h=b.y-a.y;
+ const r=d.proposal,colour=r&&!r.ok?'#a44d15':'#087844';
+ ctx.save();ctx.fillStyle=r&&!r.ok?'#e2782529':'#0cb75845';ctx.strokeStyle=colour;ctx.lineWidth=2;
+ ctx.fillRect(a.x,a.y,w,h);ctx.strokeRect(a.x,a.y,w,h);
+ if(r?.ok){
+  ctx.beginPath();ctx.rect(a.x,a.y,w,h);ctx.clip();
+  const radius=planScaleCalibration()?.pixelsPerMetre*transform().s*profile[d.type].maxDistanceM;
+  for(const dot of r.points){
+   const p=map(dot);ctx.setLineDash([5,4]);ctx.strokeStyle='#067846a8';ctx.lineWidth=1.25;ctx.beginPath();if(Number.isFinite(radius)&&radius>0)ctx.arc(p.x,p.y,radius,0,Math.PI*2);ctx.stroke();
+   ctx.setLineDash([]);ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.fillStyle='#087844';ctx.beginPath();ctx.arc(p.x,p.y,5,0,Math.PI*2);ctx.fill();ctx.stroke();
+  }
+ }
+ ctx.restore();
+}
+
 function pickAreaPoint(e){
+ if(quickPlace)return quickPointer(e);
  if(!draft)return;
  e.preventDefault();e.stopImmediatePropagation();
  if(draft.target){
@@ -690,7 +803,7 @@ window.addEventListener('click',e=>{
  targetTap=null;e.preventDefault();e.stopImmediatePropagation();
 },{capture:true});
 
-window.addEventListener('keydown',e=>{if(draft&&e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();stopArea(true)}},{capture:true});
+window.addEventListener('keydown',e=>{if(quickPlace&&e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();closeQuickPlace();return}if(draft&&e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();stopArea(true)}},{capture:true});
 function areaDetails(a){
  body.replaceChildren();const fire=state.systemType==='fire';
  add(body,'h3','Assessment area details');
@@ -748,6 +861,7 @@ globalThis.zsPackPaint=(ctx,map)=>{
   }
   ctx.restore();
  }
+ paintQuickPlace(ctx,map);
  if(draft?.start){const q=map(draft.start);ctx.save();ctx.fillStyle='#125947';ctx.beginPath();ctx.arc(q.x,q.y,5,0,Math.PI*2);ctx.fill();ctx.restore()}
 };
 function jobsView(){

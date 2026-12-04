@@ -1730,6 +1730,16 @@ body.additionalWork #cbBoardHint{white-space:normal;text-align:center;max-width:
 .zsPackTiltSketch svg{display:block;width:100%;max-width:280px;background:#142822;border-radius:7px}
 .zsPackTiltSketch small{display:block;margin-top:5px;color:#c7dbd2}
 
+#zsFireQuickPlace[hidden],#zsFireQuickPlaceBar[hidden],.zsQuickPlaceRow[hidden]{display:none!important}
+#zsFireQuickPlace{margin-top:8px;min-height:44px;width:100%}
+.zsQuickPlaceBar{position:fixed;top:max(8px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:1200;width:min(455px,calc(100vw - 20px));box-sizing:border-box;padding:9px 12px;border:1px solid #6ab494;border-radius:12px;background:#143529;color:#effff7;box-shadow:0 6px 22px #0c26195c}
+.zsQuickPlaceRow{display:flex;justify-content:space-between;align-items:center;gap:6px}
+.zsQuickPlaceRow button,.zsQuickPlaceRow select{min-height:44px}
+.zsQuickPlaceRow label{display:flex;align-items:center;gap:8px}
+.zsQuickPlaceRow select{width:auto;max-width:54vw;margin:0;color:#152f26;background:#f5fff9}
+.zsQuickPlaceBar p{margin:5px 0;font-size:.86rem}
+.zsQuickPlaceBar .zsQuickPlaceNote{font-size:.76rem;color:#c7e5d7}
+
 #zsNetDialog{width:min(940px,calc(100vw - 20px));max-width:none;max-height:calc(100dvh - 20px);margin:auto;padding:0;border:1px solid #345876;border-radius:16px;background:#112436;color:#edf7ff;box-shadow:0 18px 70px #0008;overflow:auto;font:inherit}
 #zsNetDialog::backdrop{background:#091623aa}
 #zsNetDialog *{box-sizing:border-box}
@@ -2200,7 +2210,7 @@ function gridStep(){return Math.max(2,Math.min(250,Number(state.gridSize)||100))
 function fieldGridPoint(p){if(!img)return p;const step=gridStep(),px=Math.round((p.x*img.width)/step)*step,py=Math.round((p.y*img.height)/step)*step;return{x:clamp(px/img.width),y:clamp(py/img.height)}}
 function snapGridPoint(p){if(!state.snapGrid||!img)return p;return fieldGridPoint(p)}
 function snapGridDelta(dx,dy){if(!state.snapGrid||!img)return{x:dx,y:dy};const gx=gridStep()/img.width,gy=gridStep()/img.height;return{x:Math.round(dx/gx)*gx,y:Math.round(dy/gy)*gy}}
-function surveyFieldGridSymbols(){return(state.symbols||[]).filter(s=>!(isCctvEquipment(s.type)&&s.scope==='plan')&&!(isWallDevice(s.type)&&s.wallAligned===true)&&(s.type==='panel'||symbolScope(s)==='survey'))}
+function surveyFieldGridSymbols(){return(state.symbols||[]).filter(s=>!s.quickPlaceExact&&!(isCctvEquipment(s.type)&&s.scope==='plan')&&!(isWallDevice(s.type)&&s.wallAligned===true)&&(s.type==='panel'||symbolScope(s)==='survey'))}
 function surveyFieldGridMisaligned(){if(!img)return 0;let n=0;for(const s of surveyFieldGridSymbols()){const q=fieldGridPoint(s);if(Math.hypot(q.x-s.x,q.y-s.y)>1e-8)n++;if(s.type==='beam'&&s.beamEnd){const b=fieldGridPoint(s.beamEnd);if(Math.hypot(b.x-s.beamEnd.x,b.y-s.beamEnd.y)>1e-8)n++}}return n}
 function alignSurveyDevicesToFieldGrid(){if(!img)return 0;let moved=0;for(const s of surveyFieldGridSymbols()){const q=fieldGridPoint(s);if(Math.hypot(q.x-s.x,q.y-s.y)>1e-8){s.x=q.x;s.y=q.y;moved++}if(s.type==='beam'&&s.beamEnd){const b=fieldGridPoint(s.beamEnd);if(Math.hypot(b.x-s.beamEnd.x,b.y-s.beamEnd.y)>1e-8){s.beamEnd=b;moved++}}}if(moved)state.asFit=null;return moved}
 function ensureSurveyFieldGrid(align=true){if(!img)return 0;const off=align?surveyFieldGridMisaligned():0,needs=!state.gridVisible||!state.snapGrid||off>0;if(!needs){syncGrid();return 0}if(off>0)push();state.gridVisible=true;state.snapGrid=true;const moved=align?alignSurveyDevicesToFieldGrid():0;changed();return moved}
@@ -4263,7 +4273,41 @@ document.addEventListener('keydown',e=>{if(e.defaultPrevented||e.isComposing)ret
       Math.abs(offset)<=verticalFovDeg*RAD/2+EPS?'within':offset>0?'above':'below';
     return {aimDownDeg,riseM,status};
   }
-  return Object.freeze({checkCctv,checkCctvTarget,checkFire,estimateImageDetail,checkCctvFraming,coverageCorners});
+  // Open, rectangular plan geometry only: limit both cell sides to radius × √2,
+  // so the farthest point of each cell is at most the requested radius away.
+  function layoutFireDetectors({area,floor,radiusM,walls,detectors}={}){
+    const box=rect(area),s=metricFloor(floor);
+    const reject=reason=>({ok:false,reason,points:[]});
+    if(!s||!positive(radiusM))return reject('scale');
+    if(!box)return reject('area');
+    const width=box.width*s.w,height=box.height*s.h;
+    if(width<1-EPS||height<1-EPS)return reject('area');
+    const occlusion=wallSegments(walls,s);
+    if(occlusion.limited||occlusion.incomplete)return reject('walls');
+    // Ignore boundaries that only touch the perimeter. Stop if a traced
+    // partition enters this rectangle, even if it doesn't cross both edges.
+    const margin=.001,left=box.x*s.w+margin,top=box.y*s.h+margin,
+          right=(box.x+box.width)*s.w-margin,bottom=(box.y+box.height)*s.h-margin;
+    const enters=([a,b])=>{
+      const dx=b.x-a.x,dy=b.y-a.y;
+      let start=0,end=1;
+      for(const [p,q] of [[-dx,a.x-left],[dx,right-a.x],[-dy,a.y-top],[dy,bottom-a.y]]){
+        if(Math.abs(p)<EPS){if(q<0)return false;continue}
+        const t=q/p;
+        if(p<0)start=Math.max(start,t);else end=Math.min(end,t);
+        if(start>end)return false;
+      }
+      return true;
+    };
+    if(occlusion.segments.some(enters))return reject('partition');
+    if(list(detectors).some(o=>validPoint(o)&&o.x>=box.x-EPS&&o.y>=box.y-EPS&&o.x<=box.x+box.width+EPS&&o.y<=box.y+box.height+EPS))return reject('detectors');
+    const step=radiusM*Math.SQRT2,cols=Math.ceil(width/step),rows=Math.ceil(height/step),count=rows*cols;
+    if(!Number.isSafeInteger(count)||count<1||count>100)return reject('limit');
+    const points=[];
+    for(let y=0;y<rows;y++)for(let x=0;x<cols;x++)points.push({x:box.x+box.width*(x+.5)/cols,y:box.y+box.height*(y+.5)/rows});
+    return {ok:true,points,cols,rows,dx:width/cols,dy:height/rows};
+  }
+  return Object.freeze({checkCctv,checkCctvTarget,checkFire,estimateImageDetail,checkCctvFraming,coverageCorners,layoutFireDetectors});
 });
 
 // Zone Sketch Project Pack. Embedded into the standalone editors by scripts/embed_project_pack.py.
@@ -4921,7 +4965,120 @@ function stopArea(reopen=false){
  if(reopen)open('coverage',false);
 }
 $('zsPackCancelArea').onclick=()=>stopArea(true);
+// Quick Place is a reversible proposal, not a certification or installed record.
+let quickPlace=null;
+const qpOpen=document.createElement('button');
+qpOpen.type='button';qpOpen.id='zsFireQuickPlace';qpOpen.textContent='Quick Place detectors';qpOpen.hidden=true;
+$('symbolMenu').append(qpOpen);
+const qpBar=add(document.body,'section',undefined,'zsQuickPlaceBar');
+qpBar.id='zsFireQuickPlaceBar';qpBar.setAttribute('aria-label','Quick Place detectors');qpBar.hidden=true;
+const qpTop=add(qpBar,'div',undefined,'zsQuickPlaceRow');
+const qpLabel=add(qpTop,'label','Detector');
+const qpPick=add(qpLabel,'select');qpPick.setAttribute('aria-label','Quick Place detector');
+for(const g of detectorGuides){const o=add(qpPick,'option',g.name+' · '+profile[g.type].maxDistanceM+' m radius');o.value=g.type}
+const qpCancel=add(qpTop,'button','Cancel');qpCancel.type='button';
+const qpHint=add(qpBar,'p');qpHint.setAttribute('role','status');
+const qpNote=add(qpBar,'p','Draft layout for one clear, flat-ceiling room. Review detector suitability, obstructions and installation clearances separately.','zsQuickPlaceNote');
+const qpActions=add(qpBar,'div',undefined,'zsQuickPlaceRow');
+const qpAgain=add(qpActions,'button','Redraw'),qpConfirm=add(qpActions,'button','Add detectors','primary');
+qpAgain.type=qpConfirm.type='button';qpActions.hidden=true;
+const quickIsCurrent=()=>!!(quickPlace&&img&&surveyMode&&state.systemType==='fire'&&quickPlace.project===currentProject&&quickPlace.floor===state.activeFloor);
+function closeQuickPlace(redraw=true){
+ if(!quickPlace)return;
+ quickPlace=null;qpBar.hidden=true;qpActions.hidden=true;
+ if(redraw)draw();
+}
+function resetQuickPlace(){
+ if(!quickIsCurrent())return closeQuickPlace();
+ Object.assign(quickPlace,{pointer:null,start:null,end:null,proposal:null});qpActions.hidden=true;
+ qpHint.textContent='Drag from one inside corner of the room to the opposite corner.';draw();
+}
+qpOpen.onclick=()=>{
+ if(!surveyMode||state.systemType!=='fire'||!img)return;
+ closeToolMenus();
+ if(!planScaleCalibration()){uiNotice('Set the floor scale first','Tap ⋯ next to Fit, then Calibrate · 2 points. Quick Place needs a real scale.');return}
+ if(state.layers?.symbols===false||state.locks?.symbols){uiNotice('Show and unlock devices','Turn on the Symbols layer and unlock it before placing detectors.');return}
+ if(draft)stopArea();
+ shutRadius(false);
+ quickPlace={project:currentProject,floor:state.activeFloor,type:['smoke','heat'].includes(symbolStamp)?symbolStamp:'smoke',scale:symbolStampScale,color:symbolColor};
+ qpPick.value=quickPlace.type;qpBar.hidden=false;resetQuickPlace();
+};
+qpCancel.onclick=()=>closeQuickPlace();
+qpAgain.onclick=resetQuickPlace;
+qpPick.onchange=()=>{if(quickIsCurrent()){quickPlace.type=qpPick.value;if(quickPlace.proposal)reviewQuickPlace();else resetQuickPlace()}};
+function quickBox(d){
+ if(!d.start||!d.end)return null;
+ return {x:Math.min(d.start.x,d.end.x),y:Math.min(d.start.y,d.end.y),width:Math.abs(d.start.x-d.end.x),height:Math.abs(d.start.y-d.end.y)};
+}
+const qpErrors={scale:'Set the floor scale before using Quick Place.',area:'Drag a larger rectangle inside the plan (at least 1 m wide and long).',walls:'Some traced boundaries need review. Check the walls before using Quick Place.',partition:'A traced boundary crosses the selection. Draw one clear room at a time.',detectors:'This area already has a detector. Use the radius guides to check the existing layout.',limit:'That area needs more than 100 detectors. Select a smaller area.'};
+function quickProposal(d){
+ const cal=planScaleCalibration(),radiusM=profile[d.type]?.maxDistanceM;
+ const walls=[...(state.walls||[]),...['doors','windows','shutters'].flatMap(k=>(state[k]||[]).map(o=>({a:o.a,b:o.b})))];
+ const detectorType=t=>['smoke','heat','beam','fireMulti','fireOptical','fireHeat','fireFixedHeat','fireRateHeat','fireIon','fireFlame','fireDuct','fireCo','fireAspirating'].includes(t)||/detector|multi.sensor|aspirat/i.test(symbolNames[t]||'');
+ const detectors=symbolsForMode(state.symbols,'survey').filter(o=>usable(o)&&detectorType(o.type));
+ return Coverage.layoutFireDetectors({area:quickBox(d),floor:{width:img.width,height:img.height,metresPerPixel:cal?.metresPerPixel},radiusM,walls,detectors});
+}
+function reviewQuickPlace(){
+ if(!quickIsCurrent())return closeQuickPlace();const d=quickPlace;
+ d.proposal=quickProposal(d);qpActions.hidden=false;
+ const r=d.proposal,label=d.type==='heat'?'heat':'smoke';
+ qpConfirm.disabled=!r.ok;
+ qpHint.textContent=r.ok?r.points.length+' '+label+' detector'+(r.points.length===1?'':'s')+' · '+r.cols+' × '+r.rows+' · '+profile[d.type].maxDistanceM+' m radius.':qpErrors[r.reason];
+ draw();
+}
+qpConfirm.onclick=()=>{
+ if(!quickIsCurrent())return closeQuickPlace();
+ const d=quickPlace;if(!d.proposal?.ok)return;
+ if(state.layers?.symbols===false||state.locks?.symbols){qpHint.textContent='Show and unlock the Symbols layer before adding.';return}
+ const r=quickProposal(d);if(!r.ok){reviewQuickPlace();return}
+ push();
+ const now=new Date().toISOString();
+ state.symbols.push(...r.points.map(p=>({...p,id:uid(),type:d.type,scope:'survey',color:d.color,scale:d.scale,rotation:0,quickPlaceExact:true,group:null,recordState:{state:'proposed',updatedAt:now,updatedBy:''}})));
+ const settings=state.coverageSettings||{};
+ state.coverageSettings={...settings,radiusGuides:{...settings.radiusGuides,[d.type]:true}};
+ closeQuickPlace(false);changed();setHint(r.points.length+' proposed detectors added. '+(settings.installed?'Turn off Installed only in Coverage to show their radius guides.':'Radius guides are on for review.'));
+};
+function quickPointer(e){
+ e.preventDefault();e.stopImmediatePropagation();
+ if(!quickIsCurrent())return closeQuickPlace();
+ const d=quickPlace;
+ if(e.type==='pointerdown'){
+  if(!e.isPrimary||e.button!==0||d.pointer!==null)return;
+  const bounds=canvas.getBoundingClientRect(),v=transform(),x=(e.clientX-bounds.left-v.ox)/(img.width*v.s),y=(e.clientY-bounds.top-v.oy)/(img.height*v.s);
+  if(x<0||x>1||y<0||y>1){qpHint.textContent='Start the drag inside the floor plan.';return}
+  d.pointer=e.pointerId;d.start={x,y};d.end={x,y};d.proposal=null;qpActions.hidden=true;
+  canvas.setPointerCapture(e.pointerId);draw();return;
+ }
+ if(d.pointer!==e.pointerId)return;
+ if(e.type==='pointercancel'){resetQuickPlace();return}
+ if(e.type==='pointermove'){d.end=point(e.clientX,e.clientY);draw();return}
+ if(e.type==='pointerup'){
+  d.pointer=null;d.end=point(e.clientX,e.clientY);
+  targetTap={x:e.clientX,y:e.clientY,until:performance.now()+450};reviewQuickPlace();
+ }
+}
+function paintQuickPlace(ctx,map){
+ qpOpen.hidden=!surveyMode||state.systemType!=='fire';
+ if(!quickPlace)return;
+ if(!quickIsCurrent()){closeQuickPlace(false);return}
+ const d=quickPlace,box=quickBox(d);if(!box)return;
+ const a=map(box),b=map({x:box.x+box.width,y:box.y+box.height}),w=b.x-a.x,h=b.y-a.y;
+ const r=d.proposal,colour=r&&!r.ok?'#a44d15':'#087844';
+ ctx.save();ctx.fillStyle=r&&!r.ok?'#e2782529':'#0cb75845';ctx.strokeStyle=colour;ctx.lineWidth=2;
+ ctx.fillRect(a.x,a.y,w,h);ctx.strokeRect(a.x,a.y,w,h);
+ if(r?.ok){
+  ctx.beginPath();ctx.rect(a.x,a.y,w,h);ctx.clip();
+  const radius=planScaleCalibration()?.pixelsPerMetre*transform().s*profile[d.type].maxDistanceM;
+  for(const dot of r.points){
+   const p=map(dot);ctx.setLineDash([5,4]);ctx.strokeStyle='#067846a8';ctx.lineWidth=1.25;ctx.beginPath();if(Number.isFinite(radius)&&radius>0)ctx.arc(p.x,p.y,radius,0,Math.PI*2);ctx.stroke();
+   ctx.setLineDash([]);ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.fillStyle='#087844';ctx.beginPath();ctx.arc(p.x,p.y,5,0,Math.PI*2);ctx.fill();ctx.stroke();
+  }
+ }
+ ctx.restore();
+}
+
 function pickAreaPoint(e){
+ if(quickPlace)return quickPointer(e);
  if(!draft)return;
  e.preventDefault();e.stopImmediatePropagation();
  if(draft.target){
@@ -4958,7 +5115,7 @@ window.addEventListener('click',e=>{
  targetTap=null;e.preventDefault();e.stopImmediatePropagation();
 },{capture:true});
 
-window.addEventListener('keydown',e=>{if(draft&&e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();stopArea(true)}},{capture:true});
+window.addEventListener('keydown',e=>{if(quickPlace&&e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();closeQuickPlace();return}if(draft&&e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();stopArea(true)}},{capture:true});
 function areaDetails(a){
  body.replaceChildren();const fire=state.systemType==='fire';
  add(body,'h3','Assessment area details');
@@ -5016,6 +5173,7 @@ globalThis.zsPackPaint=(ctx,map)=>{
   }
   ctx.restore();
  }
+ paintQuickPlace(ctx,map);
  if(draft?.start){const q=map(draft.start);ctx.save();ctx.fillStyle='#125947';ctx.beginPath();ctx.arc(q.x,q.y,5,0,Math.PI*2);ctx.fill();ctx.restore()}
 };
 function jobsView(){

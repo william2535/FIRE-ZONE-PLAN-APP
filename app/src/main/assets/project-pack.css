@@ -51,3 +51,13 @@
 .zsPackTiltFields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 8px}
 .zsPackTiltSketch svg{display:block;width:100%;max-width:280px;background:#142822;border-radius:7px}
 .zsPackTiltSketch small{display:block;margin-top:5px;color:#c7dbd2}
+
+#zsFireQuickPlace[hidden],#zsFireQuickPlaceBar[hidden],.zsQuickPlaceRow[hidden]{display:none!important}
+#zsFireQuickPlace{margin-top:8px;min-height:44px;width:100%}
+.zsQuickPlaceBar{position:fixed;top:max(8px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:1200;width:min(455px,calc(100vw - 20px));box-sizing:border-box;padding:9px 12px;border:1px solid #6ab494;border-radius:12px;background:#143529;color:#effff7;box-shadow:0 6px 22px #0c26195c}
+.zsQuickPlaceRow{display:flex;justify-content:space-between;align-items:center;gap:6px}
+.zsQuickPlaceRow button,.zsQuickPlaceRow select{min-height:44px}
+.zsQuickPlaceRow label{display:flex;align-items:center;gap:8px}
+.zsQuickPlaceRow select{width:auto;max-width:54vw;margin:0;color:#152f26;background:#f5fff9}
+.zsQuickPlaceBar p{margin:5px 0;font-size:.86rem}
+.zsQuickPlaceBar .zsQuickPlaceNote{font-size:.76rem;color:#c7e5d7}

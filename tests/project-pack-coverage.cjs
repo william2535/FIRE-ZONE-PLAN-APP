@@ -1,6 +1,6 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {checkCctv,checkCctvTarget,checkFire,estimateImageDetail,checkCctvFraming}=require('../app/src/main/assets/coverage-check-core.js');
+const {checkCctv,checkCctvTarget,checkFire,estimateImageDetail,checkCctvFraming,layoutFireDetectors}=require('../app/src/main/assets/coverage-check-core.js');
 
 const square={width:1000,height:1000,metresPerPixel:.01};
 const wide={width:1000,height:500,metresPerPixel:.01};
@@ -179,4 +179,21 @@ test('CCTV blind spots show separate counts and visible marks for wall-blocked a
   const overlap=cctv({areas:[target],walls:opts.walls,cameras:[camera(),extra]});
   assert.equal(overlap.status,'geometry-only');
   assert.equal(overlap.wallBlockedCount,0,'A different unblocked camera still covers this sample');
+});
+
+test('Fire Quick Place centres a measured grid without treating diameter as spacing',()=>{
+ const floor={width:1000,height:800,metresPerPixel:.04},area={x:.2,y:.25,width:.45,height:.4};
+ for(const [radiusM,cols,rows] of [[7.5,2,2],[5.3,3,2]]){
+  const r=layoutFireDetectors({floor,area,radiusM});
+  assert(r.ok);assert.equal(r.cols,cols);assert.equal(r.rows,rows);assert.equal(r.points.length,cols*rows);
+  assert(Math.hypot(r.dx/2,r.dy/2)<=radiusM);
+  assert(r.points.every(p=>p.x>area.x&&p.x<area.x+area.width&&p.y>area.y&&p.y<area.y+area.height));
+ }
+ const boxed={floor,area,radiusM:7.5},a={x:.2,y:.25},b={x:.65,y:.25},c={x:.65,y:.65},d={x:.2,y:.65};
+ assert(layoutFireDetectors({...boxed,walls:[{kind:'wall',points:[a,b,c,d,a]}]}).ok,'perimeter walls may touch the box');
+ assert.equal(layoutFireDetectors({...boxed,walls:[{a:{x:.4,y:.27},b:{x:.4,y:.45}}]}).reason,'partition');
+ assert.equal(layoutFireDetectors({...boxed,detectors:[{x:.3,y:.55}]}).reason,'detectors');
+ assert.equal(layoutFireDetectors({...boxed,floor:null}).reason,'scale');
+ assert.equal(layoutFireDetectors({...boxed,floor:{...floor,metresPerPixel:1}}).reason,'limit');
+ assert.equal(layoutFireDetectors({...boxed,area:{...area,width:.01}}).reason,'area');
 });

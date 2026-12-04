@@ -202,5 +202,39 @@
       Math.abs(offset)<=verticalFovDeg*RAD/2+EPS?'within':offset>0?'above':'below';
     return {aimDownDeg,riseM,status};
   }
-  return Object.freeze({checkCctv,checkCctvTarget,checkFire,estimateImageDetail,checkCctvFraming,coverageCorners});
+  // Open, rectangular plan geometry only: limit both cell sides to radius × √2,
+  // so the farthest point of each cell is at most the requested radius away.
+  function layoutFireDetectors({area,floor,radiusM,walls,detectors}={}){
+    const box=rect(area),s=metricFloor(floor);
+    const reject=reason=>({ok:false,reason,points:[]});
+    if(!s||!positive(radiusM))return reject('scale');
+    if(!box)return reject('area');
+    const width=box.width*s.w,height=box.height*s.h;
+    if(width<1-EPS||height<1-EPS)return reject('area');
+    const occlusion=wallSegments(walls,s);
+    if(occlusion.limited||occlusion.incomplete)return reject('walls');
+    // Ignore boundaries that only touch the perimeter. Stop if a traced
+    // partition enters this rectangle, even if it doesn't cross both edges.
+    const margin=.001,left=box.x*s.w+margin,top=box.y*s.h+margin,
+          right=(box.x+box.width)*s.w-margin,bottom=(box.y+box.height)*s.h-margin;
+    const enters=([a,b])=>{
+      const dx=b.x-a.x,dy=b.y-a.y;
+      let start=0,end=1;
+      for(const [p,q] of [[-dx,a.x-left],[dx,right-a.x],[-dy,a.y-top],[dy,bottom-a.y]]){
+        if(Math.abs(p)<EPS){if(q<0)return false;continue}
+        const t=q/p;
+        if(p<0)start=Math.max(start,t);else end=Math.min(end,t);
+        if(start>end)return false;
+      }
+      return true;
+    };
+    if(occlusion.segments.some(enters))return reject('partition');
+    if(list(detectors).some(o=>validPoint(o)&&o.x>=box.x-EPS&&o.y>=box.y-EPS&&o.x<=box.x+box.width+EPS&&o.y<=box.y+box.height+EPS))return reject('detectors');
+    const step=radiusM*Math.SQRT2,cols=Math.ceil(width/step),rows=Math.ceil(height/step),count=rows*cols;
+    if(!Number.isSafeInteger(count)||count<1||count>100)return reject('limit');
+    const points=[];
+    for(let y=0;y<rows;y++)for(let x=0;x<cols;x++)points.push({x:box.x+box.width*(x+.5)/cols,y:box.y+box.height*(y+.5)/rows});
+    return {ok:true,points,cols,rows,dx:width/cols,dy:height/rows};
+  }
+  return Object.freeze({checkCctv,checkCctvTarget,checkFire,estimateImageDetail,checkCctvFraming,coverageCorners,layoutFireDetectors});
 });
