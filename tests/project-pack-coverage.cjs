@@ -161,3 +161,22 @@ test('CCTV planning outline clips a trimmed corner without moving the other corn
  geom.corners.reverse();
  assert.equal(target(trimmedSide.x,trimmedSide.y).status,'in-view','invalid imported trims fall back to the standard view');
 });
+
+test('CCTV blind spots show separate counts and visible marks for wall-blocked and outside-view samples',()=>{
+  const a={id:'R',label:'Mixed view and shadow',x:.44,y:.32,width:.27,height:.56};
+  const opts={areas:[a],walls:[wall(.39,.46,.54)]};
+  const row=cctv(opts);
+  assert.equal(row.status,'potential-gap');
+  assert(row.wallBlockedCount>0&&row.outsideViewCount>0&&row.coveredCount>0);
+  assert.equal(row.wallBlockedCount+row.outsideViewCount+row.coveredCount,row.sampleCount);
+  assert(row.markers.length<=24);
+  assert.deepEqual(new Set(row.markers.map(p=>p.kind)),new Set(['wall-blocked','outside-view']));
+  assert(new Set(row.markers.map(p=>p.x)).size>1,'Markers should span the area rather than one scan column');
+  const target=spot(.56,.5);
+  const blocked=cctv({areas:[target],walls:opts.walls});
+  assert.equal(blocked.markers[0].kind,'wall-blocked');
+  const extra=camera({x:.51,y:.5});
+  const overlap=cctv({areas:[target],walls:opts.walls,cameras:[camera(),extra]});
+  assert.equal(overlap.status,'geometry-only');
+  assert.equal(overlap.wallBlockedCount,0,'A different unblocked camera still covers this sample');
+});

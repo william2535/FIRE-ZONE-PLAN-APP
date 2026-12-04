@@ -61,7 +61,7 @@
   function coverageCorners(d){
     const corners=d?.corners,half=d?.angle/2;
     if(!Array.isArray(corners)||corners.length!==2||!finite(half)||half<=0||half>85||
-      !corners.every(c=>finite(c?.angle)&&Math.abs(c.angle)<=half+EPS&&finite(c?.fraction)&&c.fraction>=.02&&c.fraction<=1)||
+      !corners.every(c=>finite(c?.angle)&&Math.abs(c.angle)<=half+EPS&&finite(c?.fraction)&&c.fraction>0&&c.fraction<=1)||
       corners[1].angle-corners[0].angle<.05-EPS)return null;
     return corners.map(({angle,fraction})=>({angle,fraction}));
   }
@@ -117,16 +117,27 @@
         const {nx,ny,dx,dy}=dimensions(box,s,cap);
         for(let x=0;x<=nx;x++)for(let y=0;y<=ny;y++)points.push({x:box.x+x*dx,y:box.y+y*dy});
       }
-      const markers=[];
+      const blocked=[], outside=[];
       let covered=0;
       for(const p of points){
         const at=metric(p,s);
-        if(prepared.some(([c,d])=>{const status=cameraViewAt(c,d,at,occlusion.segments);return status==='in-view'||status==='at-camera'}))covered++;
-        else if(markers.length<24)markers.push(p);
+        let hit=false, wallBlocked=false;
+        for(const [c,d] of prepared){
+          const status=cameraViewAt(c,d,at,occlusion.segments);
+          if(status==='in-view'||status==='at-camera'){hit=true;break}
+          if(status==='wall-blocked')wallBlocked=true;
+        }
+        if(hit)covered++;
+        else (wallBlocked?blocked:outside).push(p);
       }
-      const extra={sampleCount:points.length,coveredCount:covered,markers,...(markers.length?{point:markers[0]}:{})};
+      // Spread markers throughout each class rather than drawing the earliest column only.
+      // Exact totals use all sampled points; drawing is capped independently.
+      const spread=(xs,n,kind)=>Array.from({length:Math.min(xs.length,n)},(_,i)=>
+        ({...xs[xs.length<=n?i:Math.round(i*(xs.length-1)/Math.max(n-1,1))],kind}));
+      const markers=[...spread(blocked,outside.length?12:24,'wall-blocked'),...spread(outside,blocked.length?12:24,'outside-view')];
+      const extra={sampleCount:points.length,coveredCount:covered,wallBlockedCount:blocked.length,outsideViewCount:outside.length,markers,...(markers.length?{point:markers[0]}:{})};
       if(missing||occlusion.incomplete)return result(a,'needs-review','Some enabled cameras or wall lines could not be assessed. Review before relying on this estimate.',extra);
-      if(markers.length)return result(a,'potential-gap','One or more sampled points fall outside the modelled camera views or behind traced walls.',extra);
+      if(markers.length)return result(a,'potential-gap','One or more sampled points have no unblocked modelled camera view.',extra);
       return result(a,'geometry-only','Sampled points are inside at least one modelled 2D view. Verify real visibility, mounting, lighting and image detail on site.',extra);
     });
   }

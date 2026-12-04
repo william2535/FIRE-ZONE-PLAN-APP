@@ -427,10 +427,43 @@ function imageDetailControls(){
  refresh();
  add(panel,'p','Ideal 2D lens estimate only. It does not check obstructions, lighting, motion, compression or compliance.','zsPackNote');
 }
+function blindSampleSummary(r){
+ return r.sampleCount&&Number.isFinite(r.wallBlockedCount)&&Number.isFinite(r.outsideViewCount)?
+  r.wallBlockedCount+' wall-blocked · '+r.outsideViewCount+' outside modelled views':null;
+}
+function focusCoverageArea(a,r){
+ if(!img)return;
+ overlay=true;focusArea=a.id;p.close();
+ const q=r.point||a,v=transform();
+ pan.x=-(q.x-.5)*img.width*v.s;pan.y=-(q.y-.5)*img.height*v.s;draw();
+}
+function blindSpotControls(checks){
+ const card=add(body,'section',undefined,'zsPackCard');
+ add(card,'h3','Blind spots');
+ const evaluated=checks.filter(({result:r})=>!!r.sampleCount);
+ const flagged=evaluated.filter(({result:r})=>r.markers?.length);
+ const pending=checks.filter(({result:r})=>r.status==='needs-review'||r.status==='not-assessed').length;
+ const lead=flagged.find(({result:r})=>r.status==='potential-gap')||flagged[0];
+ add(card,'p',!checks.length?'Mark the area you want to check, such as a doorway or loading bay.':
+  flagged.length?flagged.length+' of '+checks.length+' marked areas have sampled points with no unblocked modelled view.':
+  evaluated.length?'No blind spots found at the sampled points. This does not guarantee coverage.':'No marked areas could be checked yet.','zsPackNote');
+ if(pending)add(card,'p',pending+' marked area'+(pending===1?' still needs':'s still need')+' setup or review.','zsPackNote');
+ if(flagged.length)add(card,'p','◆ Amber diamond: traced wall blocks a view.  ✕ Red cross: outside modelled views.','zsPackNote');
+ const launch=action(group(card),'Check blind spots',()=>{
+  if(!img)throw Error('Import a plan or start a blank floor first.');
+  if(!planScaleCalibration())throw Error('Calibrate this floor from the Canvas menu first.');
+  if(!checks.length)return startArea();
+  if(lead)return focusCoverageArea(lead.area,lead.result);
+  if(evaluated.length)return focusCoverageArea(evaluated[0].area,evaluated[0].result);
+  throw Error('Check that a camera has its coverage on, a measured range, and a valid aim. Review any marked areas where the drawing or scale changed.');
+ });
+ launch.dataset.zsBlindSpots='';
+}
 function coverageView(){
  const fire=state.systemType==='fire';
  if(!fire&&state.systemType!=='cctv'){note('Geometry screening is available for Fire and CCTV projects.');return}
  add(body,'h3','Current floor · '+activeFloor().name);
+ const checks=checkCoverage();
  if(fire){
   detectorGuideControls();
   const enabled=field(body,'Enable optional BS 5839-1:2025 point-detector layout screening',state.coverageSettings?.fire,{check:true});
@@ -438,6 +471,7 @@ function coverageView(){
   note('Non-domestic, enclosed rectangular rooms with plain flat ceilings only. The horizontal screen does not check wall clearance, obstructions, mounting, ventilation, device suitability or compliance. Exclude corridors, voids and special layouts.');
   const l=add(body,'a','Apollo BS 5839-1:2025 detector guidance');l.href='https://www.apollo-fire.co.uk/globalassets/downloadable-content/apollo-pocket-guide_BS_5839-1_2025.pdf#page=9';l.target='_blank';l.rel='noopener noreferrer';
  }else{
+  blindSpotControls(checks);
   note('Uses the measured range, angle and heading of enabled cameras and traced walls on this floor. This is an estimate, not proof of image detail, lighting or onsite visibility.');
   imageDetailControls();
  }
@@ -448,7 +482,6 @@ function coverageView(){
  if(!fire)action(buttons,'Check a target on the plan',startTarget);
  action(buttons,'Mark assessment area',()=>startArea());
  action(buttons,overlay?'Hide overlay':'Show overlay',()=>{overlay=!overlay;render();draw()});
- const checks=checkCoverage();
  if(coverageReview?.project!==currentProject||coverageReview?.floor!==state.activeFloor||coverageReview?.system!==state.systemType){
   coverageReview={project:currentProject,floor:state.activeFloor,system:state.systemType,only:false};
  }
@@ -462,13 +495,12 @@ function coverageView(){
  rows(body,checks,(card,{area:a,result:r})=>{
   cards.push({card,flag:r.status!=='geometry-only'});
   add(card,'strong',a.label+' · '+statusLabels[r.status]);add(card,'p',r.reason);
-  if(r.sampleCount)add(card,'p',r.coveredCount+' of '+r.sampleCount+' sampled points within modelled views.');
+  if(r.sampleCount)add(card,'p',r.coveredCount+' of '+r.sampleCount+' sampled points within unblocked modelled views.');
+  const breakdown=!fire&&blindSampleSummary(r);
+  if(breakdown)add(card,'p',breakdown);
   if(r.edition)add(card,'p',r.edition+' · '+r.maxDistanceM+' m horizontal screening limit');
   const menu=group(card);
-  action(menu,'Show on plan',()=>{
-   if(!img)return;overlay=true;focusArea=a.id;p.close();const target=r.point||a,v=transform();
-   pan.x=-(target.x-.5)*img.width*v.s;pan.y=-(target.y-.5)*img.height*v.s;draw();
-  });
+  action(menu,'Show on plan',()=>focusCoverageArea(a,r));
   action(menu,'Edit area details',()=>areaDetails(a));
   action(menu,'Remove area',async()=>{if(!confirm('Remove this coverage area? Drawing and devices are unchanged.'))return;state.coverageAreas=areas().filter(o=>o.id!==a.id);persist();await saveNow();render();draw()});
  });
@@ -491,7 +523,7 @@ function coverageView(){
    state.site+' · '+activeFloor().name,'Drawing reference '+(state.meta?.drawingRef||'not recorded')+' · Revision '+revision(),'Generated '+now,
    fire?profile.edition+' · Horizontal spacing only; not a compliance certificate.':'2D geometry only; verify actual visibility, lighting and image detail onsite.',
    state.coverageSettings?.installed?'Recorded existing/installed/verified devices only.':'Working plan (not an installed-only survey).',
-   ...checks.map(({area,result:r})=>area.label+' · '+statusLabels[r.status]+' · '+r.reason+(r.sampleCount?' '+r.coveredCount+'/'+r.sampleCount+' sample points.':''))
+   ...checks.map(({area,result:r})=>area.label+' · '+statusLabels[r.status]+' · '+r.reason+(r.sampleCount?' '+r.coveredCount+'/'+r.sampleCount+' sample points within unblocked modelled views.':'')+(blindSampleSummary(r)?' '+blindSampleSummary(r)+'.':''))
   ],'coverage-'+escFile(activeFloor().name));
  });
 }
@@ -679,6 +711,17 @@ function areaDetails(a){
  });
  action(btns,'Cancel',render);
 }
+function blindMarker(ctx,p,kind){
+ const blocked=kind==='wall-blocked',r=5.5;
+ ctx.save();ctx.translate(p.x,p.y);ctx.lineJoin='round';ctx.lineCap='round';
+ ctx.beginPath();
+ if(blocked){ctx.moveTo(0,-r);ctx.lineTo(r,0);ctx.lineTo(0,r);ctx.lineTo(-r,0);ctx.closePath()}
+ else{ctx.moveTo(-r,-r);ctx.lineTo(r,r);ctx.moveTo(r,-r);ctx.lineTo(-r,r)}
+ ctx.strokeStyle='#ffffff';ctx.lineWidth=5;ctx.stroke();
+ if(blocked){ctx.fillStyle='#ffbf47';ctx.fill();ctx.strokeStyle='#62410c';ctx.lineWidth=1.5}
+ else{ctx.strokeStyle='#b71c2d';ctx.lineWidth=2.5}
+ ctx.stroke();ctx.restore();
+}
 globalThis.zsPackPaint=(ctx,map)=>{
  if(draft?.target&&(draft.project!==currentProject||draft.floor!==state.activeFloor||state.systemType!=='cctv')){draft=null;document.body.classList.remove('zsTargetPick');bar.hidden=true}
  let devices;const getDevices=()=>devices??=radiusDevices();
@@ -696,7 +739,11 @@ globalThis.zsPackPaint=(ctx,map)=>{
    ctx.strokeStyle=colour;ctx.fillStyle=colour+'29';ctx.lineWidth=focusArea===a.id?3:1.7;
    ctx.setLineDash(r.status==='geometry-only'?[]:[5,3]);ctx.fillRect(c.x,c.y,d.x-c.x,d.y-c.y);ctx.strokeRect(c.x,c.y,d.x-c.x,d.y-c.y);
    ctx.setLineDash([]);ctx.fillStyle=colour;
-   for(const m of r.markers||[]){const at=map(m);ctx.beginPath();ctx.arc(at.x,at.y,3,0,Math.PI*2);ctx.fill()}
+   for(const m of r.markers||[]){
+    const at=map(m);
+    if(state.systemType==='cctv'&&m.kind)blindMarker(ctx,at,m.kind);
+    else{ctx.beginPath();ctx.arc(at.x,at.y,3,0,Math.PI*2);ctx.fill()}
+   }
   }
   ctx.restore();
  }
