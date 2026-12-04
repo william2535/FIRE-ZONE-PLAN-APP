@@ -16,6 +16,7 @@ const hook=`window.packProbe={get:clone,screen:screenPoint,changed,ready:()=>pro
   await showFloor('radius-upper');return id;
  },
  showFloor,setSurveyMode,
+ verifySynthetic(id){syncFloor();recordSet(recordEntries().find(e=>e.item.id===id),'verified','Test engineer','Synthetic test record',true)},
  panAway(on){pan.x+=on?10000:-10000;paint()},
  async start(systemType='fire'){
   const p=fresh();p.site='Test depot';p.systemType=systemType;p.meta={...p.meta,drawingRef:'D-04',revision:'P01'};
@@ -245,14 +246,30 @@ const server=http.createServer((req,res)=>{
   await b('Capture approved design').click();await waitStatus('Approved design captured');
   await page.evaluate(()=>packProbe.change(s=>s.symbols[0].x=.33));
   await b('Show changes from design').click();await body.getByText(/SD-01 · Smoke · Moved on drawing/).waitFor();
-  await page.evaluate(()=>packProbe.recordIssue('I01','Site check recorded','Test engineer'));
-  await page.evaluate(()=>packProbe.change(s=>{s.scaleCalibration.metres=20;s.symbols[0].x=.45}));
+  await page.evaluate(()=>packProbe.change(s=>s.symbols.push(
+   {id:'verified',reference:'SD-05',type:'smoke',scope:'survey',x:.4,y:.6,recordState:{state:'installed'}},
+   {id:'unstated',reference:'SD-06',type:'smoke',scope:'survey',x:.7,y:.6}
+  )));
+  await page.evaluate(()=>{packProbe.verifySynthetic('verified');packProbe.recordIssue('I01','Site check recorded','Test engineer')});
+  await page.evaluate(()=>packProbe.change(s=>{s.scaleCalibration.metres=20;s.symbols[0].x=.45;s.symbols.find(o=>o.id==='unstated').recordState={state:'installed'}}));
   const state=await page.evaluate(()=>packProbe.get());
   assert.equal(state.issuedAsFits[0].project.floors[0].data.scaleCalibration.metres,12);
   assert.equal(state.issuedAsFits[0].project.floors[0].data.symbols[0].x,.33);
-  await tab('Jobs / certificates');await b('Export drawing for Jobs').click();await page.waitForFunction(()=>window.shared?.mime==='application/json');
+  await tab('Jobs / certificates');
+  const review=body.locator('details');
+  await review.locator('summary').getByText('3 recorded · 3 to review',{exact:true}).click();
+  const records=await review.locator('li').allTextContents();
+  assert.equal(records.length,3);
+  assert(records.some(x=>x.includes('SD-02')&&/proposed/i.test(x)));
+  assert(records.some(x=>x.includes('HD-02')&&/removed/i.test(x)));
+  assert(records.some(x=>x.includes('SD-06')&&/not recorded/i.test(x)));
+  await clear();await b('Export recorded-device schedule PDF').click();
+  await page.waitForFunction(()=>window.shared?.mime==='application/pdf');
+  assert.match((await shared()).name,/recorded-devices-I01\.pdf$/);
+  await b('Export drawing for Jobs').click();await page.waitForFunction(()=>window.shared?.mime==='application/json');
   const job=JSON.parse(Buffer.from((await shared()).data.split(',')[1],'base64'));
   assert.equal(job.issuedAsFit.revision,'I01');assert.equal(job.project.meta.revision,'I01');assert(!job.project.projectPack);assert(!job.project.floors[0].data.coverageAreas);assert.equal(job.project.floors[0].data.symbols[0].id,'smoke-1');
+  assert.deepEqual(job.project.floors[0].data.symbols.map(o=>[o.id,o.recordState?.state??'notRecorded']),[['smoke-1','installed'],['smoke-2','proposed'],['heat-1','existing'],['heat-removed','removed'],['verified','verified'],['unstated','notRecorded']]);
   await tab('As-Fit');await b('Export handover pack PDF').click();await page.waitForFunction(()=>window.shared?.mime==='application/pdf');
   await tab('Help & feedback');await body.getByLabel('Feedback type').selectOption('feature');await body.getByLabel('What were you trying to do?').fill('Test layout');await body.getByLabel('What happened or would help?').fill('Test the draft');await b('Share feedback draft').click();await page.waitForFunction(()=>window.shared?.mime==='text/plain');
   const txt=Buffer.from((await shared()).data.split(',')[1],'base64').toString();assert(txt.includes('Feature request')&&!txt.includes('Test depot'));

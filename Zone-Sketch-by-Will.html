@@ -4240,11 +4240,24 @@ globalThis.zsPackPaint=(ctx,map)=>{
 };
 function jobsView(){
  note('Export an issued As-Fit drawing to Jobs. Import it in Sites → Import Zone Sketch, or in the job’s Plan import, then choose the job type. Jobs uses that choice for supported forms. Test results and sign-off remain the engineer’s responsibility.');
- note('Jobs imports recognised symbols as assets across record states. Check proposed and removed items in Jobs; use the separate recorded-device schedule to verify what belongs in the certificate.');
+ note('The drawing keeps all devices. Jobs can import recognised symbols regardless of status, so check which devices belong in this visit before completing a certificate.');
  const issues=(state.issuedAsFits||[]).slice().reverse();
  if(!issues.length){note('Issue an As-Fit revision first.');action(body,'Open As-Fit records',()=>{p.close();recordOpen()});return}
  rows(body,issues,(card,issue)=>{
   add(card,'strong','Revision '+issue.revision);
+  // Read the issued device records only; don't decode floor images or measure routes for review.
+  const s=Pack.snapshot({...issue.project,floors:issue.project.floors.map(f=>({id:f.id,name:f.name,data:{symbols:f.data.symbols}}))},{
+   isSurvey:o=>symbolScope(o)==='survey',
+   deviceLabel:o=>symbolNames[o.type]||SYSTEM_SYMBOLS[o.type]?.name||o.type
+  });
+  const recorded=[],review=[];
+  for(const d of s.devices)(['existing','installed','verified'].includes(d.state)?recorded:review).push(d);
+  if(s.devices.length){
+   const details=add(card,'details');
+   add(details,'summary',recorded.length+' recorded · '+review.length+' to review');
+   add(details,'p','Recorded means marked existing, installed or verified on this issue. Confirm the visit’s devices in Jobs before use.');
+   if(review.length)list(details,review.map(d=>deviceLine({...d,status:Pack.stateLabel(d.state)})));
+  }else add(card,'p','No survey devices on this issue. Check the drawing in Jobs before relying on the device list.','zsPackNote');
   action(card,'Export drawing for Jobs',async()=>{
    // Exact issued v1 envelope supported by the existing Jobs importer.
    const {id,revision,note,by,at}=issue, project=recordCopy(issue.project);
@@ -4256,9 +4269,9 @@ function jobsView(){
    await shareBlob(file,filenameBase()+'-jobs-'+escFile(revision)+'.zonesketch.json');
   });
   action(card,'Export recorded-device schedule PDF',async()=>{
-   const s=await takeSnapshot(issue.project);
-   const devices=s.devices.filter(d=>['existing','installed','verified'].includes(d.state||d.status));
-   await exportPdf('Recorded-device schedule',[...docHeader(s),'Existing, installed or verified records only. Confirm before issuing any certificate.',...devices.map(deviceLine)],'recorded-devices-'+escFile(issue.revision));
+   await exportPdf('Recorded-device schedule',[...docHeader(s),'Existing, installed or verified records only. Confirm before issuing any certificate.',
+    review.length+' other survey records are not included in this schedule. Review the full drawing in Jobs.',
+    ...recorded.map(d=>deviceLine({...d,status:Pack.stateLabel(d.state)}))],'recorded-devices-'+escFile(issue.revision));
   });
  });
 }
