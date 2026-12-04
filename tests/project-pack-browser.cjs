@@ -5,13 +5,26 @@ const entry=process.env.ZONE_ENTRY||'index.html';
 const source=fs.readFileSync(entry,'utf8');
 const marker="document.querySelector('.app').inert=true;\nensureUiState();";
 const hook=`window.packProbe={get:clone,screen:screenPoint,changed,ready:()=>projectsReady,recordIssue,restore,validateProject,
+ measureRings(){
+  const arcs=[],old=ctx.arc,factor=planScaleCalibration()?.pixelsPerMetre*transform().s;
+  ctx.arc=function(x,y,r,...rest){if(['#1769aa','#a6510c'].includes(this.strokeStyle))arcs.push({x,y,m:r/factor,color:this.strokeStyle,dash:this.getLineDash()});return old.call(this,x,y,r,...rest)};
+  try{paint()}finally{delete ctx.arc}
+  return arcs;
+ },
+ async otherFloor(){
+  syncFloor();const id=state.activeFloor;state.floors.push({id:'radius-upper',name:'Upper floor',data:{...fresh(),image:blankImage(1200,800),isBlank:true}});
+  await showFloor('radius-upper');return id;
+ },
+ showFloor,
  async start(systemType='fire'){
   const p=fresh();p.site='Test depot';p.systemType=systemType;p.meta={...p.meta,drawingRef:'D-04',revision:'P01'};
   p.image=blankImage(1200,800);p.isBlank=true;
   p.scaleCalibration={a:{x:.1,y:.1},b:{x:.6,y:.1},metres:12};
   p.symbols=systemType==='fire'?
    [{id:'smoke-1',x:.33,y:.31,type:'smoke',scope:'survey',reference:'SD-01',recordState:{state:'installed'}},
-   {id:'smoke-2',x:.85,y:.31,type:'smoke',scope:'survey',reference:'SD-02',recordState:{state:'proposed'}}]:
+   {id:'smoke-2',x:.85,y:.31,type:'smoke',scope:'survey',reference:'SD-02',recordState:{state:'proposed'}},
+   {id:'heat-1',x:.44,y:.47,type:'heat',scope:'survey',reference:'HD-01',recordState:{state:'existing'}},
+   {id:'heat-removed',x:.7,y:.5,type:'heat',scope:'survey',reference:'HD-02',recordState:{state:'removed'}}]:
    [{id:'camera-1',x:.18,y:.25,type:'cctvFixed',scope:'survey',rotation:0,coverage:{enabled:true,angle:70,reachM:6,rounded:true}}];
   await activateProject('project-'+systemType,p);document.querySelector('#projectsHome').hidden=true;document.querySelector('.app').inert=false;
   changed();await saveNow();
@@ -70,6 +83,26 @@ const server=http.createServer((req,res)=>{
   await clear();await b('Export accepted PDF').click();await page.waitForFunction(()=>window.shared?.mime==='application/pdf');
   assert.match((await shared()).name,/quote-Q1\.pdf$/);
   await tab('Coverage');
+  const waitPressed=async (selector,on)=>page.waitForFunction(([selector,on])=>document.querySelector(selector)?.getAttribute('aria-pressed')===on,[selector,on]);
+  const rings=()=>page.evaluate(()=>packProbe.measureRings());
+  assert.equal(await b('Smoke 7.5 m').getAttribute('aria-pressed'),'false');
+  assert.equal(await b('Heat 5.3 m').getAttribute('aria-pressed'),'false');
+  assert.deepEqual(await rings(),[]);
+  await b('Smoke 7.5 m').click();await waitPressed('[data-zs-radius=smoke]','true');
+  let measured=await rings();assert.equal(measured.length,2);
+  assert(measured.every(a=>Math.abs(a.m-7.5)<1e-8&&a.color==='#1769aa'&&!a.dash.length));
+  await b('Heat 5.3 m').click();await waitPressed('[data-zs-radius=heat]','true');
+  measured=await rings();assert.equal(measured.length,3);
+  assert(measured.some(a=>Math.abs(a.m-5.3)<1e-8&&a.color==='#a6510c'&&a.dash.length===2));
+  await b('Smoke 7.5 m').click();await waitPressed('[data-zs-radius=smoke]','false');
+  assert.deepEqual((await rings()).map(a=>a.color),['#a6510c']);
+  await b('View radius guides on plan').click();await pack.waitFor({state:'hidden'});
+  const previous=await page.evaluate(()=>packProbe.otherFloor());
+  await open();await tab('Coverage');
+  assert.equal(await b('Smoke 7.5 m').isDisabled(),true);assert.equal(await b('Heat 5.3 m').isDisabled(),true);
+  assert.deepEqual(await rings(),[]);
+  await page.evaluate(id=>packProbe.showFloor(id),previous);await tab('Coverage');
+  assert.equal(await b('Heat 5.3 m').getAttribute('aria-pressed'),'true');
   await body.getByRole('checkbox',{name:/Enable optional/}).check();
   await b('Mark assessment area').click();await page.locator('#zsPackDrawBar').waitFor({state:'visible'});
   await tap({x:.14,y:.15});await tap({x:.53,y:.52});
@@ -105,7 +138,7 @@ const server=http.createServer((req,res)=>{
   await page.getByRole('button',{name:'Open',exact:true}).click();
   await page.locator('#projectsHome').waitFor({state:'hidden'});
   saved=await page.evaluate(()=>packProbe.get().projectPack);
-  assert.equal(saved.acceptedQuotes[0].totalPence,4215);assert.equal(saved.approvedDesign.revision,'A01');
+  assert.equal(saved.acceptedQuotes[0].totalPence,4215);assert.equal(saved.approvedDesign.revision,'A01');assert.equal((await page.evaluate(()=>packProbe.get())).coverageSettings.radiusGuides.heat,true);
   await page.evaluate(()=>packProbe.start('cctv'));
   assert.equal(await page.evaluate(()=>packProbe.get().systemType),'cctv');
   await page.setViewportSize({width:1320,height:900});

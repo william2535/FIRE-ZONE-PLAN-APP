@@ -1660,6 +1660,11 @@ body.additionalWork #cbBoardHint{white-space:normal;text-align:center;max-width:
 #zsPackDrawBar{position:fixed;z-index:1200;left:50%;transform:translateX(-50%);bottom:max(64px,env(safe-area-inset-bottom));width:min(460px,calc(100vw - 22px));box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;background:#16382c;color:#effff7;border:1px solid #74b99a;border-radius:9px;pointer-events:auto}
 #zsPackDrawBar[hidden]{display:none}
 @media(max-width:580px){.zsPackQuoteLine{grid-template-columns:1fr 1fr}.zsPackQuoteLine label:first-child{grid-column:1/-1}.zsPackQuoteLine button{grid-column:1/-1}}
+
+.zsPackRadius{border:1px solid #456358;border-radius:9px;margin:8px 0;padding:9px}
+.zsPackRadius>button{margin-top:8px}
+#zsPackDialog [data-zs-radius=smoke][aria-pressed=true]{background:#b9e1ff;color:#102b4c;border-color:#b9e1ff}
+#zsPackDialog [data-zs-radius=heat][aria-pressed=true]{background:#ffd9ae;color:#3b2009;border-color:#ffd9ae}
 </style><!-- zone-pack-css:end --></head>
 <body>
 <div id="zsSplash" role="region" aria-label="Zone Sketch opening animation"><div class="zsSplashInner"><div class="zsSplashStage" aria-hidden="true"><canvas class="zsSplashCanvas"></canvas><div class="zsSplashMain"><img src="assets/startup/main-logo.png" width="1254" height="1254" alt="" fetchpriority="high"></div></div><div class="zsSplashName">ZONE SKETCH</div><div class="zsSplashSub">FIRE · INTRUDER · ACCESS CONTROL · CCTV</div><div class="zsSplashBy">By Will Flood</div></div></div>
@@ -3752,6 +3757,10 @@ document.addEventListener('keydown',e=>{if(e.defaultPrevented||e.isComposing)ret
 const Pack=globalThis.ZoneSketchPack,Coverage=globalThis.ZoneSketchCoverage;
 const p=$('zsPackDialog'), body=$('zsPackBody'), status=$('zsPackStatus'), bar=$('zsPackDrawBar');
 const profile={edition:'BS 5839-1:2025',smoke:{maxDistanceM:7.5,maxHeightM:10.5},heat:{maxDistanceM:5.3,maxHeightM:7.5}};
+const detectorGuides=[
+ {type:'smoke',name:'Smoke',stroke:'#1769aa',fill:'#1f83ce17',dash:[]},
+ {type:'heat',name:'Heat',stroke:'#a6510c',fill:'#ee8c2a1b',dash:[7,4]},
+];
 const statusLabels={'potential-gap':'Potential gap','needs-review':'Needs review','not-assessed':'Not assessed','geometry-only':'No gaps found in this geometry check'};
 let tab='spec',draft=null,focusArea=null,overlay=false,returnFocus=null,coverageCache=null;
 const node=(tag,value,cls)=>{const e=document.createElement(tag);if(value!==undefined)e.textContent=value;if(cls)e.className=cls;return e};
@@ -3924,11 +3933,58 @@ function checkCoverage(data=state, image=img, system=state.systemType, forceInst
  if(isCctv)for(const r of Coverage.checkCctv({areas:applicable,cameras:survey.filter(o=>isCameraType(o.type)).map(o=>({...o,coverage:cctvCoverage(o)})),walls:data.walls,floor}))results.set(r.id,r);
  return list.map(a=>({area:a,result:results.get(a.id)||{status:a.key===key?'not-assessed':'needs-review',reason:a.key===key?'Detector layout checking is off.':'The plan or scale changed. Re-mark the area before relying on a check.',point:{x:a.x+a.width/2,y:a.y+a.height/2},markers:[]}}));
 }
+function detectorGuideControls(){
+ const panel=add(body,'section',undefined,'zsPackRadius');
+ add(panel,'h3','Detector radius guides');
+ add(panel,'p','Visual spacing guides only. Circles are not clipped to walls and do not show actual detection coverage.');
+ const cal=img&&planScaleCalibration(), controls=group(panel);
+ for(const g of detectorGuides){
+  const on=state.coverageSettings?.radiusGuides?.[g.type]===true;
+  const b=action(controls,g.name+' '+profile[g.type].maxDistanceM+' m',async()=>{
+   const settings=state.coverageSettings||{};
+   state.coverageSettings={...settings,radiusGuides:{...settings.radiusGuides,[g.type]:!on}};
+   persist();draw();
+   const ok=await saveNow();render();
+   if(!ok)status.textContent='The view changed, but the radius settings could not be saved locally.';
+   const current=p.querySelector('[data-zs-radius="'+g.type+'"]');if(current&&!current.disabled)current.focus();
+  });
+  b.dataset.zsRadius=g.type;
+  b.setAttribute('aria-pressed',String(on));b.disabled=!cal;
+ }
+ if(!cal)add(panel,'p','Calibrate this floor in metres first.');
+ else if(detectorGuides.some(g=>state.coverageSettings?.radiusGuides?.[g.type]===true))
+  action(panel,'View radius guides on plan',()=>{p.close();draw()});
+}
+function drawDetectorGuides(ctx,map){
+ if(!img||state.systemType!=='fire'||state.layers?.symbols===false)return;
+ const guides=state.coverageSettings?.radiusGuides;
+ if(!detectorGuides.some(g=>guides?.[g.type]===true))return;
+ const cal=planScaleCalibration(),v=transform();
+ if(!cal||!Number.isFinite(v.s)||v.s<=0)return;
+ const top=map({x:0,y:0}),bottom=map({x:1,y:1});
+ const plotted=symbolsForMode(state.symbols,'survey').filter(o=>usable(o)&&recordVisible(o)&&(!state.coverageSettings?.installed||installed(o)));
+ ctx.save();
+ ctx.beginPath();ctx.rect(top.x,top.y,bottom.x-top.x,bottom.y-top.y);ctx.clip();
+ for(const g of detectorGuides){
+  if(guides[g.type]!==true)continue;
+  const radius=profile[g.type].maxDistanceM*cal.pixelsPerMetre*v.s;
+  if(!Number.isFinite(radius)||radius<=0)continue;
+  ctx.lineWidth=1.5;ctx.strokeStyle=g.stroke;ctx.fillStyle=g.fill;ctx.setLineDash(g.dash);
+  for(const d of plotted){
+   if(d.type!==g.type||!Number.isFinite(d.x)||!Number.isFinite(d.y))continue;
+   const center=map(d);
+   if(center.x+radius<0||center.y+radius<0||center.x-radius>canvas.clientWidth||center.y-radius>canvas.clientHeight)continue;
+   ctx.beginPath();ctx.arc(center.x,center.y,radius,0,Math.PI*2);ctx.fill();ctx.stroke();
+  }
+ }
+ ctx.restore();
+}
 function coverageView(){
  const fire=state.systemType==='fire';
  if(!fire&&state.systemType!=='cctv'){note('Geometry screening is available for Fire and CCTV projects.');return}
  add(body,'h3','Current floor · '+activeFloor().name);
  if(fire){
+  detectorGuideControls();
   const enabled=field(body,'Enable optional BS 5839-1:2025 point-detector layout screening',state.coverageSettings?.fire,{check:true});
   enabled.onchange=()=>{state.coverageSettings={...state.coverageSettings,fire:enabled.checked};persist();render();draw()};
   note('Non-domestic, enclosed rectangular rooms with plain flat ceilings only. The horizontal screen does not check wall clearance, obstructions, mounting, ventilation, device suitability or compliance. Exclude corridors, voids and special layouts.');
@@ -4016,6 +4072,7 @@ function areaDetails(a){
  action(btns,'Cancel',render);
 }
 globalThis.zsPackPaint=(ctx,map)=>{
+ if(!draft)drawDetectorGuides(ctx,map);
  if(overlay&&!draft&&['fire','cctv'].includes(state.systemType)){
   // Recompute once per edit/area/settings signature, not on every pan or zoom frame.
   const sig=JSON.stringify([currentProject,state.activeFloor,editRevision,img?.src?.length,state.coverageSettings,areas()]);
