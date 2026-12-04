@@ -32,6 +32,14 @@ const hook=`window.securityFitTest={
   const pixels=x.getImageData(q.x-1,q.y-1,3,3).data;
   return Math.max(...Array.from({length:9},(_,i)=>765-pixels[i*4]-pixels[i*4+1]-pixels[i*4+2]));
  },
+ previewTargets(id){
+  const c=$('cbAsFitCanvas'),r=c.getBoundingClientRect(),sx=r.width/c.width,sy=r.height/c.height;
+  const midpoint=(a,b,f=.5)=>({x:r.left+(a.x+f*(b.x-a.x))*sx,y:r.top+(a.y+f*(b.y-a.y))*sy});
+  const seg=cbPreviewHits.filter(h=>h.id===id).sort((a,b)=>Math.hypot(b.a.x-b.b.x,b.a.y-b.b.y)-Math.hypot(a.a.x-a.b.x,a.a.y-a.b.y))[0];
+  const run=cbCircuits().find(c=>c.bridges?.length),q=cbBoardToPlan(run.bridges[0].point,run.bounds);
+  let w=c.width-50,h=w/(img.width/img.height);if(h>c.height-32){h=c.height-32;w=h*img.width/img.height}
+  return {line:midpoint(seg.a,seg.b,.30),cross:{x:r.left+((c.width-w)/2+q.x*w)*sx,y:r.top+((c.height-h)/2+q.y*h)*sy},blank:{x:r.left+5,y:r.top+5}};
+ },
  paintAlpha(){
   const x=$('cbCanvas').getContext('2d'),stroke=x.stroke,record=[];
   x.stroke=function(){record.push([this.strokeStyle,this.globalAlpha]);return stroke.call(this)};
@@ -100,6 +108,23 @@ const server=http.createServer((req,res)=>{
   assert(focused>dimmed*1.8,'Selected route must become more prominent on the drawing: '+JSON.stringify({focused,dimmed}));
   await page.locator('#cbSecurityFocus').selectOption('');
   assert((await page.evaluate(()=>securityFitTest.previewStyle())).every(s=>s.alpha===1),'All runs restores the full drawing');
+  const target=await page.evaluate(id=>securityFitTest.previewTargets(id),first.id);
+  const tapPoint=async p=>page.touchscreen.tap(Math.round(p.x),Math.round(p.y));
+  const select=page.locator('#cbSecurityFocus');
+  await tapPoint(target.line);
+  assert.equal(await select.inputValue(),first.id,'Touch a drawn cable to select it');
+  const firstBefore=await page.evaluate(id=>securityFitTest.previewTargets(id).line,first.id);
+  await tapPoint(target.cross);
+  assert.equal(await select.inputValue(),second.id,'Tap a crossing to pick the other run');
+  assert.deepEqual(await page.evaluate(id=>securityFitTest.previewTargets(id).line,first.id),firstBefore,'Focusing cannot move rendered cables');
+  await tapPoint(target.cross);
+  assert.equal(await select.inputValue(),first.id,'Tapping the crossing again returns to the first run');
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[target.line]});
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:target.line.x+35,y:target.line.y}]});
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  assert.equal(await select.inputValue(),first.id,'A drag is not a tap');
+  await tapPoint(target.blank);
+  assert.equal(await select.inputValue(),'','Tap blank space to show all runs again');
   assert.deepEqual(errors,[]);
   console.log('PASS phone Security As-Fit: two touch-drawn crossing home runs, automatic bridges, independent endpoints, focus, and full exports');
  }finally{await browser.close();server.close()}
