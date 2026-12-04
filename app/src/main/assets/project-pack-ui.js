@@ -248,7 +248,7 @@ function radiusHint(container,getDevices=radiusDevices){
  const hint=container.querySelector('[data-radius-hint]');
  if(!hint)return;
  const active=detectorGuides.filter(g=>radiusActive(g.type));
- let text='Spacing guides stop at traced walls and drawn doors, windows and shutters. Not a compliance check.';
+ let text='Shown in Site Survey only. Guides stop at traced walls and drawn doors, windows and shutters. Not a compliance check.';
  if(active.length){
   if(state.layers?.symbols===false)text='Symbols are hidden. Turn on Symbols to see coverage.';
   else{
@@ -295,7 +295,7 @@ function mountRadius(container,quick=false){
   if(img)action(container,'Calibrate floor',radiusCalibrate);
  }else{
   const hint=add(container,'p','','zsRadiusHint');hint.dataset.radiusHint='true';hint.setAttribute('aria-live','polite');
-  if(!quick){const jump=action(container,'View radius guides on plan',()=>{p.close();returnFocus=null;draw()});jump.dataset.radiusPreview='true'}
+  if(!quick&&surveyMode){const jump=action(container,'View radius guides on plan',()=>{p.close();returnFocus=null;draw()});jump.dataset.radiusPreview='true'}
  }
  reflectRadius(container);
 }
@@ -312,7 +312,7 @@ function positionRadius(){
  if(radiusDrawer.style.top!==y)radiusDrawer.style.top=y;
 }
 function showRadius(){
- if(!currentProject||state.systemType!=='fire'||draft)return;
+ if(!surveyMode||!currentProject||state.systemType!=='fire'||draft)return;
  closeToolMenus();
  radiusContext={project:currentProject,floor:state.activeFloor,survey:surveyMode,scaled:!!(img&&planScaleCalibration()),hasPlan:!!img};
  radiusControls.replaceChildren();radiusStatus.hidden=true;
@@ -326,7 +326,7 @@ function shutRadius(restore=false){
  if(restore)$('canvasOptionsBtn').focus({preventScroll:true});
 }
 function syncRadiusMenu(getDevices){
- const hide=!currentProject||state.systemType!=='fire';if(radiusOpen.hidden!==hide)radiusOpen.hidden=hide;
+ const hide=!surveyMode||!currentProject||state.systemType!=='fire';if(radiusOpen.hidden!==hide)radiusOpen.hidden=hide;
  if(radiusContext&&(currentProject!==radiusContext.project||state.activeFloor!==radiusContext.floor||surveyMode!==radiusContext.survey||state.systemType!=='fire'||!$('projectsHome').hidden||!$('circuitBuilder').hidden))shutRadius();
  if(radiusContext&&(radiusContext.scaled!==!!(img&&planScaleCalibration())||radiusContext.hasPlan!==!!img)){
   radiusContext.scaled=!!(img&&planScaleCalibration());radiusContext.hasPlan=!!img;
@@ -353,7 +353,7 @@ function detectorGuideControls(){
 }
 let detectorFillCanvas=null;
 function drawDetectorGuides(ctx,map,getDevices){
- if(!img||state.systemType!=='fire'||state.layers?.symbols===false)return;
+ if(!surveyMode||!img||state.systemType!=='fire'||state.layers?.symbols===false)return;
  const guides=state.coverageSettings?.radiusGuides;
  if(!detectorGuides.some(g=>guides?.[g.type]===true))return;
  const cal=planScaleCalibration(),v=transform();
@@ -381,7 +381,7 @@ function drawDetectorGuides(ctx,map,getDevices){
  mask.save();
  const top=map({x:0,y:0}),bottom=map({x:1,y:1}),walls=coverageOverlayWalls(state,map,true);
  mask.beginPath();mask.rect(top.x,top.y,bottom.x-top.x,bottom.y-top.y);mask.clip();
- mask.fillStyle='#168746';
+ mask.fillStyle='#13aa4c';
  if(walls.length){
   for(const {center,radius} of circles){
    mask.save();clipCoverageAtWalls(mask,center,radius,walls);
@@ -395,7 +395,7 @@ function drawDetectorGuides(ctx,map,getDevices){
   mask.fill();
  }
  mask.restore();
- ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=.19;
+ ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=.26;
  ctx.drawImage(fill,0,0);ctx.restore();
 }
 function imageDetailControls(){

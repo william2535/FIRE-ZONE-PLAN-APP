@@ -1,5 +1,6 @@
 const fs=require('node:fs'),http=require('node:http'),assert=require('node:assert/strict');
 const {chromium}=require('playwright');
+const {openHeader}=require('./header-navigation.cjs');
 const source=fs.readFileSync(process.env.ZONE_ENTRY||'index.html','utf8');
 const marker="document.querySelector('.app').inert=true;\nensureUiState();";
 assert(source.includes(marker));
@@ -84,6 +85,21 @@ const server=http.createServer((req,res)=>{
    const off=await fire(walls,'heat',{smoke:false,heat:false});
    assert(off.every(p=>!green(p)),'Turning the guides off removes the fill');
   }
+  const modeSample={x:.473,y:.493};
+  const sample=()=>page.evaluate(q=>overlayProbe.pixel(q),modeSample);
+  await read('fire',[solid]);
+  const brighter=await sample();
+  assert(brighter[1]-brighter[0]>=33,'Zone Sketch should use a brighter, more saturated green');
+  await openHeader(page);await page.locator('#surveyModeBtn').tap();
+  await page.waitForFunction(()=>!document.querySelector('.app').classList.contains('surveyMode'));
+  await page.locator('#canvasOptionsBtn').tap();
+  assert(!(await page.locator('#zsRadiusOpen').isVisible()),'The quick guide control is hidden in Zone Plan');
+  assert(!green(await sample()),'Zone Plan never shows detector coverage');
+  await openHeader(page);await page.locator('#surveyModeBtn').tap();
+  await page.waitForFunction(()=>document.querySelector('.app').classList.contains('surveyMode'));
+  await page.waitForFunction(q=>{const px=overlayProbe.pixel(q);return px[1]-px[0]>=33;},modeSample);
+  await page.locator('#canvasOptionsBtn').tap();
+  assert(await page.locator('#zsRadiusOpen').isVisible(),'The quick guide control returns in Site Survey');
   assert.deepEqual(errors,[]);
   console.log('PASS high-DPI phone preview: even green smoke and heat union, independent toggles, wall clipping and unchanged CCTV export');
  }finally{await browser.close();server.close()}
