@@ -3775,7 +3775,7 @@ const detectorGuides=[
  {type:'smoke',name:'Smoke',stroke:'#1769aa',fill:'#1f83ce17',dash:[]},
  {type:'heat',name:'Heat',stroke:'#a6510c',fill:'#ee8c2a1b',dash:[7,4]},
 ];
-let coverageReview=null;
+let coverageReview=null,handoverChoice=null;
 const statusLabels={'potential-gap':'Potential gap','needs-review':'Needs review','not-assessed':'Not assessed','geometry-only':'No gaps found in this geometry check'};
 let tab='spec',draft=null,focusArea=null,overlay=false,returnFocus=null,coverageCache=null,draftChanged=null;
 const node=(tag,value,cls)=>{const e=document.createElement(tag);if(value!==undefined)e.textContent=value;if(cls)e.className=cls;return e};
@@ -3914,6 +3914,28 @@ function quoteView(){
   action(card,'Export accepted PDF',()=>quotePdf(lines,q.drawing,'Accepted quote',q.revision));
  });
 }
+function issuedChooser(issues,renderIssue){
+ const project=currentProject;
+ const pick=()=>issues.find(i=>handoverChoice?.project===project&&i.id===handoverChoice.id)||issues[0];
+ const label=i=>i.revision+(i===issues[0]?' · Latest issue':'');
+ let select;
+ if(issues.length>1){
+  select=field(body,'Issued revision',pick().id,{choices:issues.map(i=>[i.id,label(i)])});
+  select.setAttribute('aria-label','Issued revision');
+ }
+ const slot=add(body,'section',undefined,'zsPackCard');
+ const show=()=>{
+  const issue=pick(),date=new Date(issue.at);
+  slot.replaceChildren();
+  add(slot,'h3','Issued As-Fit · '+label(issue)+(issue===issues[0]?'':' · Earlier issue'));
+  const issuedAt=Number.isFinite(date.getTime())?new Intl.DateTimeFormat('en-GB',{dateStyle:'medium',timeStyle:'short'}).format(date):'Date not recorded';
+  add(slot,'p','Issued by '+issue.by+' · '+issuedAt,'zsPackNote');
+  if(issue.note)add(slot,'p',issue.note);
+  renderIssue(slot,issue);
+ };
+ if(select)select.onchange=()=>{handoverChoice={project,id:select.value};show()};
+ show();
+}
 function fitView(){
  const data=pack();note('Keep the approved design separate from the editable plan. Use existing As-Fit records to record installed, removed and onsite-verified items. Proposed or unrecorded items are not assumed to be installed.');
  add(body,'p',data.approvedDesign?'Approved design: '+data.approvedDesign.revision:'No approved design captured yet.');
@@ -3937,10 +3959,8 @@ function fitView(){
   body.querySelector('#zsPackComparison')?.remove();const out=add(body,'section',undefined,'zsPackCard');out.id='zsPackComparison';add(out,'h3','Design vs working log');list(out,comparisonLines(result));
  });
  const issues=(state.issuedAsFits||[]).slice().reverse();
- if(!issues.length)note('Issue an As-Fit revision in As-Fit records to export an issued handover or prepare a Jobs handoff.');
- rows(body,issues,(card,issue)=>{
-  add(card,'strong','Issued As-Fit · '+issue.revision);
-  add(card,'p','Issued by '+issue.by+' · '+issue.note);
+ if(!issues.length){note('Issue an As-Fit revision in As-Fit records to export an issued handover or prepare a Jobs handoff.');return}
+ issuedChooser(issues,(card,issue)=>{
   action(card,'Export handover pack PDF',async()=>{
    const s=await takeSnapshot(issue.project), baseline=(issue.project.projectPack&&Pack.normalise(issue.project.projectPack).approvedDesign)||null;
    const coverage=[];
@@ -4264,8 +4284,7 @@ function jobsView(){
  note('The drawing keeps all devices. Jobs can import recognised symbols regardless of status, so check which devices belong in this visit before completing a certificate.');
  const issues=(state.issuedAsFits||[]).slice().reverse();
  if(!issues.length){note('Issue an As-Fit revision first.');action(body,'Open As-Fit records',()=>{p.close();recordOpen()});return}
- rows(body,issues,(card,issue)=>{
-  add(card,'strong','Revision '+issue.revision);
+ issuedChooser(issues,(card,issue)=>{
   // Read the issued device records only; don't decode floor images or measure routes for review.
   const s=Pack.snapshot({...issue.project,floors:issue.project.floors.map(f=>({id:f.id,name:f.name,data:{symbols:f.data.symbols}}))},{
    isSurvey:o=>symbolScope(o)==='survey',
@@ -4320,6 +4339,7 @@ const views={spec:specView,quote:quoteView,coverage:coverageView,fit:fitView,job
 function render(){draftChanged=null;status.textContent='';body.replaceChildren();p.querySelectorAll('[data-zs-pack-tab]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.zsPackTab===tab)));views[tab]();}
 function open(next='spec',remember=true){
  if(!currentProject||(p.open&&!canLeaveDraft()))return;
+ if(!p.open)handoverChoice=null;
  if(remember)returnFocus=document.activeElement;
  shutRadius(false);closeToolMenus();tab=next;render();
  if(!p.open)p.showModal();

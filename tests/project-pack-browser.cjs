@@ -291,11 +291,21 @@ const server=http.createServer((req,res)=>{
    {id:'unstated',reference:'SD-06',type:'smoke',scope:'survey',x:.7,y:.6}
   )));
   await page.evaluate(()=>{packProbe.verifySynthetic('verified');packProbe.recordIssue('I01','Site check recorded','Test engineer')});
-  await page.evaluate(()=>packProbe.change(s=>{s.scaleCalibration.metres=20;s.symbols[0].x=.45;s.symbols.find(o=>o.id==='unstated').recordState={state:'installed'}}));
+  await page.evaluate(()=>{packProbe.change(s=>{s.scaleCalibration.metres=20;s.symbols[0].x=.45;s.symbols.find(o=>o.id==='unstated').recordState={state:'installed'}});packProbe.recordIssue('I02','Follow-up visit','Second engineer')});
   const state=await page.evaluate(()=>packProbe.get());
   assert.equal(state.issuedAsFits[0].project.floors[0].data.scaleCalibration.metres,12);
   assert.equal(state.issuedAsFits[0].project.floors[0].data.symbols[0].x,.33);
+  const revisionPicker=body.getByLabel('Issued revision',{exact:true});
+  await tab('As-Fit');
+  assert.equal(await revisionPicker.inputValue(),state.issuedAsFits[1].id);
+  await body.getByRole('heading',{name:'Issued As-Fit · I02 · Latest issue'}).waitFor();
+  await body.getByText(/Issued by Second engineer/).waitFor();
+  await clear();await b('Export handover pack PDF').click();await page.waitForFunction(()=>window.shared?.mime==='application/pdf');
+  assert.match((await shared()).name,/handover-I02[.]pdf$/);
+  await revisionPicker.selectOption(state.issuedAsFits[0].id);
+  await body.getByRole('heading',{name:'Issued As-Fit · I01 · Earlier issue'}).waitFor();
   await tab('Jobs / certificates');
+  assert.equal(await revisionPicker.inputValue(),state.issuedAsFits[0].id);
   const review=body.locator('details');
   await review.locator('summary').getByText('3 recorded · 3 to review',{exact:true}).click();
   const records=await review.locator('li').allTextContents();
@@ -310,7 +320,11 @@ const server=http.createServer((req,res)=>{
   const job=JSON.parse(Buffer.from((await shared()).data.split(',')[1],'base64'));
   assert.equal(job.issuedAsFit.revision,'I01');assert.equal(job.project.meta.revision,'I01');assert(!job.project.projectPack);assert(!job.project.floors[0].data.coverageAreas);assert.equal(job.project.floors[0].data.symbols[0].id,'smoke-1');
   assert.deepEqual(job.project.floors[0].data.symbols.map(o=>[o.id,o.recordState?.state??'notRecorded']),[['smoke-1','installed'],['smoke-2','proposed'],['heat-1','existing'],['heat-removed','removed'],['verified','verified'],['unstated','notRecorded']]);
-  await tab('As-Fit');await b('Export handover pack PDF').click();await page.waitForFunction(()=>window.shared?.mime==='application/pdf');
+  await tab('As-Fit');await clear();await b('Export handover pack PDF').click();await page.waitForFunction(()=>window.shared?.mime==='application/pdf');
+  assert.match((await shared()).name,/handover-I01[.]pdf$/);
+  await pack.getByRole('button',{name:'Close',exact:true}).click();
+  await open();await tab('Jobs / certificates');
+  assert.equal(await revisionPicker.inputValue(),state.issuedAsFits[1].id);
   await tab('Help & feedback');await body.getByLabel('Feedback type').selectOption('feature');await body.getByLabel('What were you trying to do?').fill('Test layout');await body.getByLabel('What happened or would help?').fill('Test the draft');await b('Share feedback draft').click();await page.waitForFunction(()=>window.shared?.mime==='text/plain');
   const txt=Buffer.from((await shared()).data.split(',')[1],'base64').toString();assert(txt.includes('Feature request')&&!txt.includes('Test depot'));
   await page.locator('#zsPackClose').click();
