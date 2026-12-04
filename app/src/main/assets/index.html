@@ -3776,7 +3776,7 @@ const detectorGuides=[
  {type:'heat',name:'Heat',stroke:'#a6510c',fill:'#ee8c2a1b',dash:[7,4]},
 ];
 const statusLabels={'potential-gap':'Potential gap','needs-review':'Needs review','not-assessed':'Not assessed','geometry-only':'No gaps found in this geometry check'};
-let tab='spec',draft=null,focusArea=null,overlay=false,returnFocus=null,coverageCache=null;
+let tab='spec',draft=null,focusArea=null,overlay=false,returnFocus=null,coverageCache=null,draftChanged=null;
 const node=(tag,value,cls)=>{const e=document.createElement(tag);if(value!==undefined)e.textContent=value;if(cls)e.className=cls;return e};
 const add=(container,tag,value,cls)=>{const e=node(tag,value,cls);container.append(e);return e};
 const action=(container,label,fn)=>{const b=add(container,'button',label);b.type='button';b.onclick=async()=>{b.disabled=true;status.textContent='';try{await fn()}catch(e){status.textContent=e?.message||'Could not finish this action.'}finally{b.disabled=false}};return b};
@@ -3843,10 +3843,18 @@ async function exportPdf(title,lines,name,issue=null){
 }
 const docHeader=(s)=>[s.site||'Untitled site',systemFor(s.systemType).name+' · Drawing '+(s.drawingRef||'not recorded')+' · Revision '+(s.revision||'working')];
 const deviceLine=d=>[d.floor||d.floorName,d.reference||d.label||d.type,d.label&&d.reference?d.label:'',d.status||d.state].filter(Boolean).join(' · ');
+function watchDraft(read){
+ let saved=JSON.stringify(read());
+ draftChanged=()=>JSON.stringify(read())!==saved;
+ return values=>{saved=JSON.stringify(values)};
+}
+const canLeaveDraft=()=>!draftChanged?.()||confirm('Discard unsaved '+(tab==='spec'?'specification':'quote')+' changes?');
 function specView(){
  const specs=pack().spec; note('Draft from the current survey. Device quantities and floor names come from the plan.');
  const scope=field(body,'Scope',specs.scope,{multi:true,max:2000}), exclusions=field(body,'Exclusions',specs.exclusions,{multi:true,max:2000}), extra=field(body,'Engineer notes',specs.notes,{multi:true,max:2000});
- const save=async()=>{const next=pack();next.spec={scope:scope.value,exclusions:exclusions.value,notes:extra.value};await savedPack(Pack.normalise(next));return next.spec};
+ const read=()=>({scope:scope.value,exclusions:exclusions.value,notes:extra.value});
+ const markSaved=watchDraft(read);
+ const save=async()=>{const next=pack();next.spec=read();await savedPack(Pack.normalise(next));markSaved(next.spec);return next.spec};
  const ctrls=group(body);
  action(ctrls,'Save draft',async()=>{await save();status.textContent='Specification saved on this device.'});
  action(ctrls,'Export specification PDF',async()=>{
@@ -3858,6 +3866,8 @@ function quoteView(){
  const data=pack(),root=add(body,'div'),ctrls=group(body);
  note('Review the quantities and set customer rates in GBP. VAT is not calculated or included. Add labour as a separate line; cable lengths are drawing estimates.');
  const editor=[];
+ const readRows=()=>editor.map(({id,d,u,q,r})=>[id,d.value,u.value,q.value,r.value]);
+ let markSaved;
  const addLine=(line)=>{
   const card=add(root,'div',undefined,'zsPackQuoteLine');
   const d=field(card,'Description',line.description,{max:160}), u=field(card,'Unit',line.unit,{max:20}), q=field(card,'Quantity',line.quantity,{type:'number',step:'0.01'});
@@ -3871,7 +3881,7 @@ function quoteView(){
   if(!Number.isFinite(quantity)||quantity<0||quantity>1000000||ratePence===null||!Number.isSafeInteger(ratePence))throw Error('Check the quote quantities and rates.');
   return{id,description:d.value.trim(),unit:u.value.trim()||'each',quantity,ratePence};
  });
- const saved=async()=>{const next=pack();next.quote.lines=draftRows();await savedPack(next);return next};
+ const saved=async()=>{const next=pack(),values=readRows();next.quote.lines=draftRows();await savedPack(next);markSaved([values,'']);return next};
  const quotePdf=async(lines,s,title,rev)=>exportPdf(title,[...docHeader(s),'Quote revision: '+rev,'GBP · VAT not included',...lines.map(l=>l.description+' · '+l.quantity+' '+l.unit+' at '+money(l.ratePence)),'Total excluding VAT: '+money(Pack.quoteTotal(lines))],'quote-'+escFile(rev));
  data.quote.lines.forEach(addLine);
  action(ctrls,'Add survey quantities',async()=>{const s=await takeSnapshot();for(const l of Pack.quoteSeeds(s))if(!editor.some(e=>e.d.value.toLowerCase()===l.description.toLowerCase()&&e.u.value===l.unit))addLine({...l,ratePence:null});status.textContent='Review your quantities and fill in the rates.'});
@@ -3879,6 +3889,7 @@ function quoteView(){
  action(ctrls,'Save quote draft',async()=>{const next=await saved();status.textContent='Draft saved · '+money(Pack.quoteTotal(next.quote.lines))});
  action(ctrls,'Export draft PDF',async()=>{const next=await saved();await quotePdf(next.quote.lines,await takeSnapshot(),'Draft quote','draft')});
  const rev=field(body,'Accepted quote revision','',{max:40});
+ markSaved=watchDraft(()=>[readRows(),rev.value]);
  action(body,'Save accepted quote snapshot',async()=>{if(!rev.value.trim())throw Error('Enter the accepted quote revision.');const next=await saved();const s=await takeSnapshot();await savedPack(Pack.acceptQuote(next,s,{revision:rev.value.trim(),at:new Date().toISOString()}));render();status.textContent='Accepted quote saved as a fixed revision.'});
  rows(body,data.acceptedQuotes,(card,q)=>{
   add(card,'strong','Accepted · '+q.revision);const lines=q.lines||q.quote?.lines||[];add(card,'p',money(Pack.quoteTotal(lines)));
@@ -4255,9 +4266,9 @@ function helpView(){
  });
 }
 const views={spec:specView,quote:quoteView,coverage:coverageView,fit:fitView,jobs:jobsView,help:helpView};
-function render(){status.textContent='';body.replaceChildren();p.querySelectorAll('[data-zs-pack-tab]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.zsPackTab===tab)));views[tab]();}
+function render(){draftChanged=null;status.textContent='';body.replaceChildren();p.querySelectorAll('[data-zs-pack-tab]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.zsPackTab===tab)));views[tab]();}
 function open(next='spec',remember=true){
- if(!currentProject)return;
+ if(!currentProject||(p.open&&!canLeaveDraft()))return;
  if(remember)returnFocus=document.activeElement;
  shutRadius(false);closeToolMenus();tab=next;render();
  if(!p.open)p.showModal();
@@ -4265,9 +4276,14 @@ function open(next='spec',remember=true){
 $('zsPackOpen').onclick=()=>open();
 $('zsPackCoverage').onclick=()=>open('coverage');
 $('zsPackHelpOpen').onclick=()=>open('help');
-$('zsPackClose').onclick=()=>p.close();
+$('zsPackClose').onclick=()=>{if(canLeaveDraft())p.close()};
+p.addEventListener('cancel',e=>{if(!canLeaveDraft())e.preventDefault()});
 p.addEventListener('close',()=>{if(!p.open&&!draft&&returnFocus?.isConnected&&returnFocus.getClientRects().length)returnFocus.focus()});
-p.querySelectorAll('[data-zs-pack-tab]').forEach(b=>b.onclick=()=>{tab=b.dataset.zsPackTab;render()});
+p.querySelectorAll('[data-zs-pack-tab]').forEach(b=>b.onclick=()=>{
+ const next=b.dataset.zsPackTab;
+ if((next===tab&&draftChanged?.())||!canLeaveDraft())return;
+ tab=next;render();
+});
 })();
 
 /* zone-pack-js:end */document.querySelector('.app').inert=true;
