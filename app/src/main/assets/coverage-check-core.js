@@ -56,18 +56,34 @@
     const ny=Math.max(1,Math.min(maxAxis,Math.ceil(a.height*s.h/step)));
     return {nx,ny,dx:a.width/nx,dy:a.height/ny};
   }
-  function cameraViews(source,camera,target,walls){
-    const v=diff(target,source),r=Math.hypot(v.x,v.y),a=camera.rotation*RAD,half=camera.coverage.angle*RAD/2;
-    if(r<=EPS)return true;
-    const forward=v.x*Math.cos(a)+v.y*Math.sin(a),side=-v.x*Math.sin(a)+v.y*Math.cos(a);
-    if(forward<0||Math.abs(Math.atan2(side,forward))>half+EPS)return false;
-    if(camera.coverage.rounded===false ? forward>camera.coverage.reachM*Math.cos(half)+EPS : r>camera.coverage.reachM+EPS)return false;
-    return !walls.some(([p,q])=>blocks(source,target,p,q));
+  const validCamera=c=>validPoint(c)&&finite(c.rotation)&&positive(c.coverage?.reachM)&&positive(c.coverage?.angle)&&c.coverage.angle<=170;
+  function cameraViewAt(source,camera,target,walls,details=false){
+    const v=diff(target,source),distanceM=Math.hypot(v.x,v.y),a=camera.rotation*RAD,half=camera.coverage.angle*RAD/2;
+    const depthM=v.x*Math.cos(a)+v.y*Math.sin(a),side=-v.x*Math.sin(a)+v.y*Math.cos(a);
+    let status='in-view';
+    if(distanceM<=EPS)status='at-camera';
+    else if(depthM<0||Math.abs(Math.atan2(side,depthM))>half+EPS)status='out-of-angle';
+    else if(camera.coverage.rounded===false?depthM>camera.coverage.reachM*Math.cos(half)+EPS:distanceM>camera.coverage.reachM+EPS)status='out-of-range';
+    else if(walls.some(([p,q])=>blocks(source,target,p,q)))status='wall-blocked';
+    return details?{status,distanceM,depthM}:status;
+  }
+  function checkCctvTarget({target,cameras=[],walls=[],floor}={}){
+    const scale=metricFloor(floor), source=list(cameras);
+    if(!scale||!validPoint(target))return {cameras:[],issue:'Choose a point inside a calibrated floor.'};
+    const occlusion=wallSegments(walls,scale);
+    if(occlusion.limited)return {cameras:[],issue:'Too many wall segments to check this target reliably.'};
+    const to=metric(target,scale);
+    return {issue:source.length>MAX_CAMERAS?'Only the first 256 camera records were checked.':
+      occlusion.incomplete?'Some traced walls could not be checked. Review the drawing before relying on this estimate.':'',
+      cameras:source.slice(0,MAX_CAMERAS).map(camera=>{
+        const check=camera?.coverage?.enabled!==true?{status:'off'}:
+          !validCamera(camera)?{status:'needs-setup'}:cameraViewAt(metric(camera,scale),camera,to,occlusion.segments,true);
+        return {...check,id:camera?.id,angle:camera?.coverage?.angle};
+      })};
   }
   function checkCctv({areas=[],cameras=[],walls=[],floor}={}){
     const s=metricFloor(floor), enabled=list(cameras).filter(c=>c?.coverage?.enabled===true);
-    const valid=c=>validPoint(c)&&finite(c.rotation)&&positive(c.coverage.reachM)&&positive(c.coverage.angle)&&c.coverage.angle<=170;
-    const prepared=s?enabled.slice(0,MAX_CAMERAS).filter(valid).map(c=>[metric(c,s),c]):[];
+    const prepared=s?enabled.slice(0,MAX_CAMERAS).filter(validCamera).map(c=>[metric(c,s),c]):[];
     const missing=enabled.length!==prepared.length;
     const occlusion=s?wallSegments(walls,s):{segments:[]};
     return list(areas).map(a=>{
@@ -89,7 +105,7 @@
       let covered=0;
       for(const p of points){
         const at=metric(p,s);
-        if(prepared.some(([c,d])=>cameraViews(c,d,at,occlusion.segments)))covered++;
+        if(prepared.some(([c,d])=>{const status=cameraViewAt(c,d,at,occlusion.segments);return status==='in-view'||status==='at-camera'}))covered++;
         else if(markers.length<24)markers.push(p);
       }
       const extra={sampleCount:points.length,coveredCount:covered,markers,...(markers.length?{point:markers[0]}:{})};
@@ -144,5 +160,5 @@
     const sceneWidthM=2*distanceM*Math.tan(angle*RAD/2);
     return {sceneWidthM,pixelsPerMetre:horizontalPixels/sceneWidthM};
   }
-  return Object.freeze({checkCctv,checkFire,estimateImageDetail});
+  return Object.freeze({checkCctv,checkCctvTarget,checkFire,estimateImageDetail});
 });

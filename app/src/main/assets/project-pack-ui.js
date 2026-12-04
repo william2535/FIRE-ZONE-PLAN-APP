@@ -8,7 +8,7 @@ const detectorGuides=[
  {type:'smoke',name:'Smoke',stroke:'#1769aa',fill:'#1f83ce17',dash:[]},
  {type:'heat',name:'Heat',stroke:'#a6510c',fill:'#ee8c2a1b',dash:[7,4]},
 ];
-let coverageReview=null,handoverChoice=null;
+let coverageReview=null,handoverChoice=null,targetWidths=null,targetTap=null;
 const statusLabels={'potential-gap':'Potential gap','needs-review':'Needs review','not-assessed':'Not assessed','geometry-only':'No gaps found in this geometry check'};
 let tab='spec',draft=null,focusArea=null,overlay=false,returnFocus=null,coverageCache=null,draftChanged=null;
 const node=(tag,value,cls)=>{const e=document.createElement(tag);if(value!==undefined)e.textContent=value;if(cls)e.className=cls;return e};
@@ -425,6 +425,7 @@ function coverageView(){
  installedOnly.onchange=()=>{state.coverageSettings={...state.coverageSettings,installed:installedOnly.checked};persist();render();draw()};
  if(!img||!planScaleCalibration())note('Calibrate this floor from the Canvas menu before checking coverage.');
  const buttons=group(body);
+ if(!fire)action(buttons,'Check a target on the plan',startTarget);
  action(buttons,'Mark assessment area',()=>startArea());
  action(buttons,overlay?'Hide overlay':'Show overlay',()=>{overlay=!overlay;render();draw()});
  const checks=checkCoverage();
@@ -474,6 +475,59 @@ function coverageView(){
   ],'coverage-'+escFile(activeFloor().name));
  });
 }
+function startTarget(){
+ if(!img||!planScaleCalibration())throw Error('Calibrate this floor before checking a target.');
+ if(state.systemType!=='cctv')return;
+ draft={project:currentProject,floor:state.activeFloor,start:null,target:true,pointer:null};
+ p.close();document.body.classList.add('zsTargetPick');bar.hidden=false;
+ $('zsPackDrawHint').textContent='Tap the doorway, gate or other target on the plan.';
+ $('zsPackCancelArea').focus({preventScroll:true});draw();
+}
+const targetStatus={
+ 'in-view':'In planned view','wall-blocked':'Blocked by a traced wall','out-of-angle':'Outside the viewing angle',
+ 'out-of-range':'Beyond the drawn range','at-camera':'Point is at the camera','off':'Coverage is off',
+ 'needs-setup':'Set the measured range and camera direction'
+};
+function showTarget(q){
+ const cal=planScaleCalibration();
+ const cameras=symbolsForMode(state.symbols,'survey').filter(o=>isCameraType(o.type)&&(state.coverageSettings?.installed?installed(o):usable(o)));
+ const result=Coverage.checkCctvTarget({target:q,cameras:cameras.map(c=>({...c,coverage:cctvCoverage(c)})),walls:state.walls,
+  floor:{width:img.width,height:img.height,metresPerPixel:cal?.metresPerPixel}});
+ if(targetWidths?.project!==currentProject)targetWidths={project:currentProject,byCamera:new Map()};
+ const widths=targetWidths.byCamera;
+ body.replaceChildren();
+ add(body,'h3','CCTV target check · '+activeFloor().name);
+ note((state.coverageSettings?.installed?'Recorded devices only. ':'Working plan. ')+'This is a 2D estimate. Confirm height, lighting and real footage onsite. PTZ uses its drawn direction, not its full sweep.');
+ if(result.issue)note(result.issue);
+ const controls=group(body);
+ action(controls,'Check another point',startTarget);
+ action(controls,'Back to coverage',render);
+ if(!cameras.length){note('No matching cameras on this floor. Place a camera or check the installed-only filter.');return}
+ if(!result.cameras.length)return;
+ const hits=result.cameras.filter(r=>r.status==='in-view').length;
+ note(hits+' of '+result.cameras.length+' cameras have this point in their planned view.');
+ const fmt=n=>new Intl.NumberFormat('en-GB',{maximumSignificantDigits:4}).format(n);
+ const sorted=result.cameras.map((r,i)=>({r,i})).sort((a,b)=>Number(b.r.status==='in-view')-Number(a.r.status==='in-view'));
+ rows(body,sorted,(card,{r,i})=>{
+  const c=cameras[i],heading=c.reference||c.systemData?.name||((symbolNames[c.type]||'Camera')+' '+(i+1));
+  add(card,'strong',heading);
+  add(card,'p',targetStatus[r.status]+(Number.isFinite(r.distanceM)?' · '+fmt(r.distanceM)+' m from camera':''));
+  if(r.status!=='in-view')return;
+  const cacheKey=JSON.stringify([state.activeFloor,c.id]);
+  const details=add(card,'details');
+  const summary=add(details,'summary','Estimate image detail');
+  const input=field(details,'Recording width (pixels)',widths.get(cacheKey)||'',{type:'number',min:'1',step:'1'});input.max='32768';
+  const out=add(details,'p','', 'zsPackNote');out.setAttribute('aria-live','polite');
+  const update=()=>{
+   const estimate=Coverage.estimateImageDetail({horizontalPixels:Number(input.value),angle:r.angle,distanceM:r.depthM});
+   out.textContent=estimate?'Approx. '+fmt(estimate.pixelsPerMetre)+' px/m at the target depth.':
+    input.value?'Enter a valid recording width. The target must be at least 0.1 m ahead.':'Enter the horizontal pixel width of the recording stream.';
+   summary.textContent=estimate?'Approx. '+fmt(estimate.pixelsPerMetre)+' px/m · Edit recording width':'Estimate image detail';
+   if(input.value)widths.set(cacheKey,input.value);else widths.delete(cacheKey);
+  };
+  input.oninput=update;update();
+ });
+}
 function startArea(){
  if(!img)throw Error('Import a plan or start a blank floor first.');
  if(areas().length>=40)throw Error('This floor already has 40 assessment areas.');
@@ -481,13 +535,28 @@ function startArea(){
  $('zsPackDrawHint').textContent='Tap the first inside corner of the assessment area.';draw();
 }
 function stopArea(reopen=false){
- draft=null;bar.hidden=true;draw();
+ draft=null;document.body.classList.remove('zsTargetPick');bar.hidden=true;draw();
  if(reopen)open('coverage',false);
 }
 $('zsPackCancelArea').onclick=()=>stopArea(true);
 function pickAreaPoint(e){
  if(!draft)return;
  e.preventDefault();e.stopImmediatePropagation();
+ if(draft.target){
+  if(!img||draft.project!==currentProject||draft.floor!==state.activeFloor||state.systemType!=='cctv'){stopArea();return}
+  if(e.type==='pointerdown'){
+   draft.pointer=e.isPrimary&&e.button===0?{id:e.pointerId,x:e.clientX,y:e.clientY}:null;
+   return;
+  }
+  if(e.type==='pointercancel'){draft.pointer=null;return}
+  if(e.type!=='pointerup')return;
+  const tap=draft.pointer;draft.pointer=null;
+  if(!tap||e.pointerId!==tap.id||!e.isPrimary||Math.hypot(e.clientX-tap.x,e.clientY-tap.y)>12)return;
+  const bounds=canvas.getBoundingClientRect(),v=transform(),x=(e.clientX-bounds.left-v.ox)/(img.width*v.s),y=(e.clientY-bounds.top-v.oy)/(img.height*v.s);
+  if(x<0||y<0||x>1||y>1){$('zsPackDrawHint').textContent='Tap a point inside the floor plan.';return}
+  targetTap={x:e.clientX,y:e.clientY,until:performance.now()+500};
+  stopArea();open('coverage',false);showTarget({x,y});return;
+ }
  // Require a deliberate single pointer. Ignore an extra touch during a draw.
  if(e.type!=='pointerup'||!e.isPrimary||e.button!==0)return;
  if(!img||draft.project!==currentProject||draft.floor!==state.activeFloor){stopArea();return}
@@ -500,6 +569,13 @@ function pickAreaPoint(e){
  stopArea();open('coverage',false);areaDetails(box);
 }
 for(const event of ['pointerdown','pointermove','pointerup','pointercancel','dblclick'])canvas.addEventListener(event,pickAreaPoint,{capture:true});
+// A touch-up may also emit a click after the results dialog opens. Don't activate a control under that same tap.
+window.addEventListener('pointerdown',()=>{targetTap=null},{capture:true});
+window.addEventListener('click',e=>{
+ if(!targetTap||performance.now()>targetTap.until||(e.detail===0&&e.clientX===0&&e.clientY===0)||Math.hypot(e.clientX-targetTap.x,e.clientY-targetTap.y)>18)return;
+ targetTap=null;e.preventDefault();e.stopImmediatePropagation();
+},{capture:true});
+
 window.addEventListener('keydown',e=>{if(draft&&e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();stopArea(true)}},{capture:true});
 function areaDetails(a){
  body.replaceChildren();const fire=state.systemType==='fire';
@@ -523,6 +599,7 @@ function areaDetails(a){
  action(btns,'Cancel',render);
 }
 globalThis.zsPackPaint=(ctx,map)=>{
+ if(draft?.target&&(draft.project!==currentProject||draft.floor!==state.activeFloor||state.systemType!=='cctv')){draft=null;document.body.classList.remove('zsTargetPick');bar.hidden=true}
  let devices;const getDevices=()=>devices??=radiusDevices();
  syncRadiusMenu(getDevices);
  if(!draft)drawDetectorGuides(ctx,map,getDevices);

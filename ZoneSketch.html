@@ -1679,6 +1679,12 @@ body.additionalWork #cbBoardHint{white-space:normal;text-align:center;max-width:
 .zsRadiusHint,#zsRadiusStatus{font-size:.78rem;line-height:1.3;margin:6px 0 0}
 .zsPackRadius>.zsRadiusHint+button{margin-top:7px}
 #zsRadiusDrawer button:focus-visible{outline:2px solid #247856;outline-offset:2px}
+
+
+/* Keep the entire plan tappable even on short phones. Only the target tool hides editor chrome. */
+.zsTargetPick .app{padding-bottom:calc(80px + env(safe-area-inset-bottom))}
+.zsTargetPick .app :is(#topBar,#floorBar,#backgroundBar,.tools,#surveyTools,.side,.zoomDock,.selectionBar){display:none!important}
+.zsTargetPick #zsPackDrawBar{bottom:max(8px,env(safe-area-inset-bottom))}
 </style><!-- zone-pack-css:end --></head>
 <body>
 <div id="zsSplash" role="region" aria-label="Zone Sketch opening animation"><div class="zsSplashInner"><div class="zsSplashStage" aria-hidden="true"><canvas class="zsSplashCanvas"></canvas><div class="zsSplashMain"><img src="assets/startup/main-logo.png" width="1254" height="1254" alt="" fetchpriority="high"></div></div><div class="zsSplashName">ZONE SKETCH</div><div class="zsSplashSub">FIRE · INTRUDER · ACCESS CONTROL · CCTV</div><div class="zsSplashBy">By Will Flood</div></div></div>
@@ -3681,18 +3687,34 @@ document.addEventListener('keydown',e=>{if(e.defaultPrevented||e.isComposing)ret
     const ny=Math.max(1,Math.min(maxAxis,Math.ceil(a.height*s.h/step)));
     return {nx,ny,dx:a.width/nx,dy:a.height/ny};
   }
-  function cameraViews(source,camera,target,walls){
-    const v=diff(target,source),r=Math.hypot(v.x,v.y),a=camera.rotation*RAD,half=camera.coverage.angle*RAD/2;
-    if(r<=EPS)return true;
-    const forward=v.x*Math.cos(a)+v.y*Math.sin(a),side=-v.x*Math.sin(a)+v.y*Math.cos(a);
-    if(forward<0||Math.abs(Math.atan2(side,forward))>half+EPS)return false;
-    if(camera.coverage.rounded===false ? forward>camera.coverage.reachM*Math.cos(half)+EPS : r>camera.coverage.reachM+EPS)return false;
-    return !walls.some(([p,q])=>blocks(source,target,p,q));
+  const validCamera=c=>validPoint(c)&&finite(c.rotation)&&positive(c.coverage?.reachM)&&positive(c.coverage?.angle)&&c.coverage.angle<=170;
+  function cameraViewAt(source,camera,target,walls,details=false){
+    const v=diff(target,source),distanceM=Math.hypot(v.x,v.y),a=camera.rotation*RAD,half=camera.coverage.angle*RAD/2;
+    const depthM=v.x*Math.cos(a)+v.y*Math.sin(a),side=-v.x*Math.sin(a)+v.y*Math.cos(a);
+    let status='in-view';
+    if(distanceM<=EPS)status='at-camera';
+    else if(depthM<0||Math.abs(Math.atan2(side,depthM))>half+EPS)status='out-of-angle';
+    else if(camera.coverage.rounded===false?depthM>camera.coverage.reachM*Math.cos(half)+EPS:distanceM>camera.coverage.reachM+EPS)status='out-of-range';
+    else if(walls.some(([p,q])=>blocks(source,target,p,q)))status='wall-blocked';
+    return details?{status,distanceM,depthM}:status;
+  }
+  function checkCctvTarget({target,cameras=[],walls=[],floor}={}){
+    const scale=metricFloor(floor), source=list(cameras);
+    if(!scale||!validPoint(target))return {cameras:[],issue:'Choose a point inside a calibrated floor.'};
+    const occlusion=wallSegments(walls,scale);
+    if(occlusion.limited)return {cameras:[],issue:'Too many wall segments to check this target reliably.'};
+    const to=metric(target,scale);
+    return {issue:source.length>MAX_CAMERAS?'Only the first 256 camera records were checked.':
+      occlusion.incomplete?'Some traced walls could not be checked. Review the drawing before relying on this estimate.':'',
+      cameras:source.slice(0,MAX_CAMERAS).map(camera=>{
+        const check=camera?.coverage?.enabled!==true?{status:'off'}:
+          !validCamera(camera)?{status:'needs-setup'}:cameraViewAt(metric(camera,scale),camera,to,occlusion.segments,true);
+        return {...check,id:camera?.id,angle:camera?.coverage?.angle};
+      })};
   }
   function checkCctv({areas=[],cameras=[],walls=[],floor}={}){
     const s=metricFloor(floor), enabled=list(cameras).filter(c=>c?.coverage?.enabled===true);
-    const valid=c=>validPoint(c)&&finite(c.rotation)&&positive(c.coverage.reachM)&&positive(c.coverage.angle)&&c.coverage.angle<=170;
-    const prepared=s?enabled.slice(0,MAX_CAMERAS).filter(valid).map(c=>[metric(c,s),c]):[];
+    const prepared=s?enabled.slice(0,MAX_CAMERAS).filter(validCamera).map(c=>[metric(c,s),c]):[];
     const missing=enabled.length!==prepared.length;
     const occlusion=s?wallSegments(walls,s):{segments:[]};
     return list(areas).map(a=>{
@@ -3714,7 +3736,7 @@ document.addEventListener('keydown',e=>{if(e.defaultPrevented||e.isComposing)ret
       let covered=0;
       for(const p of points){
         const at=metric(p,s);
-        if(prepared.some(([c,d])=>cameraViews(c,d,at,occlusion.segments)))covered++;
+        if(prepared.some(([c,d])=>{const status=cameraViewAt(c,d,at,occlusion.segments);return status==='in-view'||status==='at-camera'}))covered++;
         else if(markers.length<24)markers.push(p);
       }
       const extra={sampleCount:points.length,coveredCount:covered,markers,...(markers.length?{point:markers[0]}:{})};
@@ -3769,7 +3791,7 @@ document.addEventListener('keydown',e=>{if(e.defaultPrevented||e.isComposing)ret
     const sceneWidthM=2*distanceM*Math.tan(angle*RAD/2);
     return {sceneWidthM,pixelsPerMetre:horizontalPixels/sceneWidthM};
   }
-  return Object.freeze({checkCctv,checkFire,estimateImageDetail});
+  return Object.freeze({checkCctv,checkCctvTarget,checkFire,estimateImageDetail});
 });
 
 // Zone Sketch Project Pack. Embedded into the standalone editors by scripts/embed_project_pack.py.
@@ -3782,7 +3804,7 @@ const detectorGuides=[
  {type:'smoke',name:'Smoke',stroke:'#1769aa',fill:'#1f83ce17',dash:[]},
  {type:'heat',name:'Heat',stroke:'#a6510c',fill:'#ee8c2a1b',dash:[7,4]},
 ];
-let coverageReview=null,handoverChoice=null;
+let coverageReview=null,handoverChoice=null,targetWidths=null,targetTap=null;
 const statusLabels={'potential-gap':'Potential gap','needs-review':'Needs review','not-assessed':'Not assessed','geometry-only':'No gaps found in this geometry check'};
 let tab='spec',draft=null,focusArea=null,overlay=false,returnFocus=null,coverageCache=null,draftChanged=null;
 const node=(tag,value,cls)=>{const e=document.createElement(tag);if(value!==undefined)e.textContent=value;if(cls)e.className=cls;return e};
@@ -4199,6 +4221,7 @@ function coverageView(){
  installedOnly.onchange=()=>{state.coverageSettings={...state.coverageSettings,installed:installedOnly.checked};persist();render();draw()};
  if(!img||!planScaleCalibration())note('Calibrate this floor from the Canvas menu before checking coverage.');
  const buttons=group(body);
+ if(!fire)action(buttons,'Check a target on the plan',startTarget);
  action(buttons,'Mark assessment area',()=>startArea());
  action(buttons,overlay?'Hide overlay':'Show overlay',()=>{overlay=!overlay;render();draw()});
  const checks=checkCoverage();
@@ -4248,6 +4271,59 @@ function coverageView(){
   ],'coverage-'+escFile(activeFloor().name));
  });
 }
+function startTarget(){
+ if(!img||!planScaleCalibration())throw Error('Calibrate this floor before checking a target.');
+ if(state.systemType!=='cctv')return;
+ draft={project:currentProject,floor:state.activeFloor,start:null,target:true,pointer:null};
+ p.close();document.body.classList.add('zsTargetPick');bar.hidden=false;
+ $('zsPackDrawHint').textContent='Tap the doorway, gate or other target on the plan.';
+ $('zsPackCancelArea').focus({preventScroll:true});draw();
+}
+const targetStatus={
+ 'in-view':'In planned view','wall-blocked':'Blocked by a traced wall','out-of-angle':'Outside the viewing angle',
+ 'out-of-range':'Beyond the drawn range','at-camera':'Point is at the camera','off':'Coverage is off',
+ 'needs-setup':'Set the measured range and camera direction'
+};
+function showTarget(q){
+ const cal=planScaleCalibration();
+ const cameras=symbolsForMode(state.symbols,'survey').filter(o=>isCameraType(o.type)&&(state.coverageSettings?.installed?installed(o):usable(o)));
+ const result=Coverage.checkCctvTarget({target:q,cameras:cameras.map(c=>({...c,coverage:cctvCoverage(c)})),walls:state.walls,
+  floor:{width:img.width,height:img.height,metresPerPixel:cal?.metresPerPixel}});
+ if(targetWidths?.project!==currentProject)targetWidths={project:currentProject,byCamera:new Map()};
+ const widths=targetWidths.byCamera;
+ body.replaceChildren();
+ add(body,'h3','CCTV target check · '+activeFloor().name);
+ note((state.coverageSettings?.installed?'Recorded devices only. ':'Working plan. ')+'This is a 2D estimate. Confirm height, lighting and real footage onsite. PTZ uses its drawn direction, not its full sweep.');
+ if(result.issue)note(result.issue);
+ const controls=group(body);
+ action(controls,'Check another point',startTarget);
+ action(controls,'Back to coverage',render);
+ if(!cameras.length){note('No matching cameras on this floor. Place a camera or check the installed-only filter.');return}
+ if(!result.cameras.length)return;
+ const hits=result.cameras.filter(r=>r.status==='in-view').length;
+ note(hits+' of '+result.cameras.length+' cameras have this point in their planned view.');
+ const fmt=n=>new Intl.NumberFormat('en-GB',{maximumSignificantDigits:4}).format(n);
+ const sorted=result.cameras.map((r,i)=>({r,i})).sort((a,b)=>Number(b.r.status==='in-view')-Number(a.r.status==='in-view'));
+ rows(body,sorted,(card,{r,i})=>{
+  const c=cameras[i],heading=c.reference||c.systemData?.name||((symbolNames[c.type]||'Camera')+' '+(i+1));
+  add(card,'strong',heading);
+  add(card,'p',targetStatus[r.status]+(Number.isFinite(r.distanceM)?' · '+fmt(r.distanceM)+' m from camera':''));
+  if(r.status!=='in-view')return;
+  const cacheKey=JSON.stringify([state.activeFloor,c.id]);
+  const details=add(card,'details');
+  const summary=add(details,'summary','Estimate image detail');
+  const input=field(details,'Recording width (pixels)',widths.get(cacheKey)||'',{type:'number',min:'1',step:'1'});input.max='32768';
+  const out=add(details,'p','', 'zsPackNote');out.setAttribute('aria-live','polite');
+  const update=()=>{
+   const estimate=Coverage.estimateImageDetail({horizontalPixels:Number(input.value),angle:r.angle,distanceM:r.depthM});
+   out.textContent=estimate?'Approx. '+fmt(estimate.pixelsPerMetre)+' px/m at the target depth.':
+    input.value?'Enter a valid recording width. The target must be at least 0.1 m ahead.':'Enter the horizontal pixel width of the recording stream.';
+   summary.textContent=estimate?'Approx. '+fmt(estimate.pixelsPerMetre)+' px/m · Edit recording width':'Estimate image detail';
+   if(input.value)widths.set(cacheKey,input.value);else widths.delete(cacheKey);
+  };
+  input.oninput=update;update();
+ });
+}
 function startArea(){
  if(!img)throw Error('Import a plan or start a blank floor first.');
  if(areas().length>=40)throw Error('This floor already has 40 assessment areas.');
@@ -4255,13 +4331,28 @@ function startArea(){
  $('zsPackDrawHint').textContent='Tap the first inside corner of the assessment area.';draw();
 }
 function stopArea(reopen=false){
- draft=null;bar.hidden=true;draw();
+ draft=null;document.body.classList.remove('zsTargetPick');bar.hidden=true;draw();
  if(reopen)open('coverage',false);
 }
 $('zsPackCancelArea').onclick=()=>stopArea(true);
 function pickAreaPoint(e){
  if(!draft)return;
  e.preventDefault();e.stopImmediatePropagation();
+ if(draft.target){
+  if(!img||draft.project!==currentProject||draft.floor!==state.activeFloor||state.systemType!=='cctv'){stopArea();return}
+  if(e.type==='pointerdown'){
+   draft.pointer=e.isPrimary&&e.button===0?{id:e.pointerId,x:e.clientX,y:e.clientY}:null;
+   return;
+  }
+  if(e.type==='pointercancel'){draft.pointer=null;return}
+  if(e.type!=='pointerup')return;
+  const tap=draft.pointer;draft.pointer=null;
+  if(!tap||e.pointerId!==tap.id||!e.isPrimary||Math.hypot(e.clientX-tap.x,e.clientY-tap.y)>12)return;
+  const bounds=canvas.getBoundingClientRect(),v=transform(),x=(e.clientX-bounds.left-v.ox)/(img.width*v.s),y=(e.clientY-bounds.top-v.oy)/(img.height*v.s);
+  if(x<0||y<0||x>1||y>1){$('zsPackDrawHint').textContent='Tap a point inside the floor plan.';return}
+  targetTap={x:e.clientX,y:e.clientY,until:performance.now()+500};
+  stopArea();open('coverage',false);showTarget({x,y});return;
+ }
  // Require a deliberate single pointer. Ignore an extra touch during a draw.
  if(e.type!=='pointerup'||!e.isPrimary||e.button!==0)return;
  if(!img||draft.project!==currentProject||draft.floor!==state.activeFloor){stopArea();return}
@@ -4274,6 +4365,13 @@ function pickAreaPoint(e){
  stopArea();open('coverage',false);areaDetails(box);
 }
 for(const event of ['pointerdown','pointermove','pointerup','pointercancel','dblclick'])canvas.addEventListener(event,pickAreaPoint,{capture:true});
+// A touch-up may also emit a click after the results dialog opens. Don't activate a control under that same tap.
+window.addEventListener('pointerdown',()=>{targetTap=null},{capture:true});
+window.addEventListener('click',e=>{
+ if(!targetTap||performance.now()>targetTap.until||(e.detail===0&&e.clientX===0&&e.clientY===0)||Math.hypot(e.clientX-targetTap.x,e.clientY-targetTap.y)>18)return;
+ targetTap=null;e.preventDefault();e.stopImmediatePropagation();
+},{capture:true});
+
 window.addEventListener('keydown',e=>{if(draft&&e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();stopArea(true)}},{capture:true});
 function areaDetails(a){
  body.replaceChildren();const fire=state.systemType==='fire';
@@ -4297,6 +4395,7 @@ function areaDetails(a){
  action(btns,'Cancel',render);
 }
 globalThis.zsPackPaint=(ctx,map)=>{
+ if(draft?.target&&(draft.project!==currentProject||draft.floor!==state.activeFloor||state.systemType!=='cctv')){draft=null;document.body.classList.remove('zsTargetPick');bar.hidden=true}
  let devices;const getDevices=()=>devices??=radiusDevices();
  syncRadiusMenu(getDevices);
  if(!draft)drawDetectorGuides(ctx,map,getDevices);

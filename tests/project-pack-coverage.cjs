@@ -1,6 +1,6 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {checkCctv,checkFire,estimateImageDetail}=require('../app/src/main/assets/coverage-check-core.js');
+const {checkCctv,checkCctvTarget,checkFire,estimateImageDetail}=require('../app/src/main/assets/coverage-check-core.js');
 
 const square={width:1000,height:1000,metresPerPixel:.01};
 const wide={width:1000,height:500,metresPerPixel:.01};
@@ -93,4 +93,25 @@ test('CCTV image detail estimates horizontal scene width and pixel density witho
  assert(Math.abs(b.pixelsPerMetre-a.pixelsPerMetre)<1e-9);
  assert(estimateImageDetail({...params,angle:60}).pixelsPerMetre>a.pixelsPerMetre);
  for(const changed of [{angle:180},{angle:0},{distanceM:0},{distanceM:Infinity},{horizontalPixels:1920.5},{horizontalPixels:Infinity}])assert.equal(estimateImageDetail({...params,...changed}),null);
+});
+
+
+test('CCTV target checks tell drawn range, traced walls, direction and unconfigured cameras apart',()=>{
+ const specs=camera().coverage;
+ const check=checkCctvTarget({target:spot(.5,.5),floor:square,walls:[wall(.4,.4,.55)],cameras:[
+  camera({id:'wall'}),
+  camera({id:'view',x:.6,rotation:180}),
+  camera({id:'short',coverage:{...specs,reachM:1}}),
+  camera({id:'wrong-way',rotation:180}),
+  camera({id:'no-range',coverage:{...specs,reachM:null}}),
+  camera({id:'off',coverage:{...specs,enabled:false}}),
+  camera({id:'at-target',x:.5})
+ ]});
+ assert.equal(check.issue,'');
+ assert.deepEqual(check.cameras.map(c=>[c.id,c.status]),[['wall','wall-blocked'],['view','in-view'],['short','out-of-range'],['wrong-way','out-of-angle'],['no-range','needs-setup'],['off','off'],['at-target','at-camera']]);
+ assert(Math.abs(check.cameras[1].depthM-1)<1e-9);
+ assert.equal(checkCctvTarget({target:spot(1.2,.5),floor:square,cameras:[camera()]}).cameras.length,0);
+ assert.equal(checkCctvTarget({target:spot(.5,.5),cameras:[camera()]}).cameras.length,0);
+ const all=checkCctvTarget({target:spot(.5,.5),floor:square,walls:[{kind:'wall',points:[]}],cameras:[camera()]});
+ assert.match(all.issue,/walls could not be checked/);
 });

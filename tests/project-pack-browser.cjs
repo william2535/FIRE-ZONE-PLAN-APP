@@ -360,6 +360,39 @@ const server=http.createServer((req,res)=>{
   await detailAngle.fill('180');
   assert.match(await metric.textContent(),/^Check the stream width/);
   assert.equal((await page.evaluate(()=>packProbe.get())).symbols[0].coverage.angle,70);
+  await detail.locator('summary').click();
+  await page.evaluate(()=>packProbe.change(s=>{
+   const c=s.symbols[0];c.reference='Gate camera';
+   s.symbols.push({...c,id:'camera-2',reference:'Side camera',y:.32},
+    {...c,id:'camera-3',reference:'Wrong way',rotation:180},
+    {...c,id:'camera-4',reference:'Short view',coverage:{...c.coverage,reachM:1}});
+   s.walls.push({id:'target-wall',kind:'wall',points:[{x:.27,y:.27},{x:.27,y:.34}]});
+  }));
+  const beforeTarget=await page.evaluate(()=>JSON.stringify(packProbe.get().coverageAreas));
+  await b('Check a target on the plan').click();
+  await page.locator('#zsPackDrawBar').waitFor({state:'visible'});
+  await tap({x:.38,y:.25});
+  await body.getByRole('heading',{name:/CCTV target check/}).waitFor();
+  const targetCard=name=>body.locator('.zsPackCard').filter({hasText:name});
+  assert.match(await targetCard('Gate camera').innerText(),/In planned view/);
+  assert.match(await targetCard('Side camera').innerText(),/Blocked by a traced wall/);
+  assert.match(await targetCard('Wrong way').innerText(),/Outside the viewing angle/);
+  assert.match(await targetCard('Short view').innerText(),/Beyond the drawn range/);
+  await targetCard('Gate camera').locator('summary').click();
+  const recording=targetCard('Gate camera').getByLabel('Recording width (pixels)',{exact:true});
+  await recording.fill('1920');
+  const report=await targetCard('Gate camera').innerText();
+  const ppm=Number(report.match(/Approx. ([0-9.]+) px[/]m/)?.[1]);
+  assert(ppm>280&&ppm<291,report);
+  await b('Check another point').click();await tap({x:.36,y:.25});
+  await body.getByRole('heading',{name:/CCTV target check/}).waitFor();
+  assert.equal(await recording.inputValue(),'1920');
+  assert.equal(await page.evaluate(()=>JSON.stringify(packProbe.get().coverageAreas)),beforeTarget);
+  assert.equal((await page.evaluate(()=>packProbe.get())).symbols[0].coverage.angle,70);
+  await b('Back to coverage').click();
+  await b('Check a target on the plan').click();await page.keyboard.press('Escape');
+  await b('Check a target on the plan').waitFor({state:'visible'});
+  await page.locator('#zsPackDrawBar').waitFor({state:'hidden'});
   const dims=await pack.evaluate(e=>[e.scrollWidth,e.clientWidth]);assert(dims[0]<=dims[1]+1,JSON.stringify(dims));
   assert.deepEqual(errors,[]);
   console.log('PASS Project Pack: mobile/desktop UI, spec and quote PDFs, frozen quote and design, coverage markers/exports, as-fit, Jobs envelope, offline feedback and reload');
