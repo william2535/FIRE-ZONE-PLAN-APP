@@ -248,7 +248,7 @@ function radiusHint(container,getDevices=radiusDevices){
  const hint=container.querySelector('[data-radius-hint]');
  if(!hint)return;
  const active=detectorGuides.filter(g=>radiusActive(g.type));
- let text='Spacing guides only. Rings ignore walls.';
+ let text='Spacing guides stop at traced walls and drawn doors, windows and shutters. Not a compliance check.';
  if(active.length){
   if(state.layers?.symbols===false)text='Symbols are hidden. Turn on Symbols to see rings.';
   else{
@@ -360,6 +360,7 @@ function drawDetectorGuides(ctx,map,getDevices){
  const top=map({x:0,y:0}),bottom=map({x:1,y:1});
  const plotted=getDevices().eligible;
  if(!plotted.length)return;
+ const walls=coverageOverlayWalls(state,map,true);
  ctx.save();
  ctx.beginPath();ctx.rect(top.x,top.y,bottom.x-top.x,bottom.y-top.y);ctx.clip();
  for(const g of detectorGuides){
@@ -372,7 +373,10 @@ function drawDetectorGuides(ctx,map,getDevices){
    if(d.type!==g.type)continue;
    const center=map(d);
    if(center.x+radius<0||center.y+radius<0||center.x-radius>canvas.clientWidth||center.y-radius>canvas.clientHeight)continue;
-   ctx.moveTo(center.x+radius,center.y);ctx.arc(center.x,center.y,radius,0,Math.PI*2);hasArc=true;
+   if(walls.length){
+    ctx.save();clipCoverageAtWalls(ctx,center,radius,walls);
+    ctx.beginPath();ctx.arc(center.x,center.y,radius,0,Math.PI*2);ctx.fill();ctx.stroke();ctx.restore();
+   }else{ctx.moveTo(center.x+radius,center.y);ctx.arc(center.x,center.y,radius,0,Math.PI*2);hasArc=true;}
   }
   if(hasArc){ctx.fill();ctx.stroke()}
  }
