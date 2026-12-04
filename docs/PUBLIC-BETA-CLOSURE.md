@@ -2,7 +2,13 @@
 
 Prepared 18 November 2026, from Zone Sketch source `e658e60b824b9f04f972ef64c46e38e4c1f6fe9d` (0.64, Android code 65, package `com.zonesketch.app`). The owner explicitly asked to close the public free web/APK route while leaving Google Play testing open.
 
-## What this change does
+## Browser-only reopening, 4 December 2026
+
+The owner approved publishing the latest tested browser editor on GitHub Pages. The site root and `/index.html` run the editor; `/beta.html` redirects there. The historical launchers and APK route remain closed, the Pages filter remains default-deny, and Google Play and the separately protected 24/7 demo are unchanged. The browser entry, manifest and required runtime assets are the only additions to the Pages allowlist.
+
+After changing the editor or manifest, run `python3 scripts/build-public-browser.py` to regenerate the uniquely named Pages entry, then run the checks below. The entry is generated from the current editor and retains the current Pages origin and URL for saved browser projects. The private tester uses a different browser origin, so export an editable project and import it on the public build if needed.
+
+## Original closure (historical)
 
 - Uses the existing branch-based GitHub Pages Jekyll publication with a default-deny file selection. Retiring `.nojekyll` is necessary so `_config.yml` is honoured.
 - Jekyll 3.10 matches included entry basenames, not nested paths. Closure templates therefore use unique `closed-*` names with public permalinks; do not add `index.html` or other original app basenames to the include list. Three small include templates publish the unchanged protected company demo and its two assets at their existing paths. The output check compares these with the original bytes.
@@ -24,4 +30,4 @@ Do not set `ZONE_SKETCH_PUBLIC_BETA=enabled`, restore `.nojekyll`, widen the Pag
 
 Run `python3 tests/public-beta-closure.py`, `python3 .github/verify_247_protected.py` and `node tests/release-v064.cjs`. The new `Verify public beta closure` workflow also builds with the official GitHub Pages Jekyll action and checks its actual output with `--site _site`.
 
-After publication, verify `/beta.html`, `/download.html`, `/index.html` and old launcher aliases show the closure notice; direct `/downloads/*.apk` and `/app/src/main/assets/index.html` should return 404. Confirm the protected company demo still loads. Do not call closure fully verified until those live checks and the Jekyll-output check pass.
+After publication, verify the current browser opens at `/index.html` and through `/beta.html`, `/download.html` and historical launchers show the closure notice, direct APK/source URLs still return 404, and the protected company demo is unchanged.

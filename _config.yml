@@ -1,6 +1,6 @@
 {
   "title": "Zone Sketch",
-  "description": "Public beta access has closed. Google Play testing is separate.",
+  "description": "Zone Sketch browser workspace. Android APK downloads remain closed.",
   "url": "https://william2535.github.io",
   "baseurl": "/FIRE-ZONE-PLAN-APP",
   "exclude": [
@@ -8,9 +8,7 @@
   ],
   "include": [
     "public-closure",
-    "closed-beta.html",
     "closed-download.html",
-    "closed-home.html",
     "closed-not-found.html",
     "closed-web-v058.html",
     "closed-web-v059.html",
@@ -29,7 +27,22 @@
     "247-protection-demo.html",
     "vendor",
     "pdf.min.js",
-    "pdf.worker.min.js"
+    "pdf.worker.min.js",
+    "public-browser-entry.html",
+    "public-browser-beta.html",
+    "zone-sketch-browser.webmanifest",
+    "assets",
+    "brand",
+    "startup",
+    "field-circuit-pattern.svg",
+    "home-system-access-control.webp",
+    "home-system-cctv.webp",
+    "home-system-fire.webp",
+    "home-system-intruder.webp",
+    "on-site-zone-planner-icon.webp",
+    "four-systems.jpg",
+    "main-logo.png",
+    "zone-sketch-complete-house-v2.png"
   ],
   "includes_dir": "company-demos/247-protection"
 }
