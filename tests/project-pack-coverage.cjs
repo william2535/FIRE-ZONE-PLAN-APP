@@ -1,6 +1,6 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {checkCctv,checkCctvTarget,checkFire,estimateImageDetail}=require('../app/src/main/assets/coverage-check-core.js');
+const {checkCctv,checkCctvTarget,checkFire,estimateImageDetail,checkCctvFraming}=require('../app/src/main/assets/coverage-check-core.js');
 
 const square={width:1000,height:1000,metresPerPixel:.01};
 const wide={width:1000,height:500,metresPerPixel:.01};
@@ -114,4 +114,30 @@ test('CCTV target checks tell drawn range, traced walls, direction and unconfigu
  assert.equal(checkCctvTarget({target:spot(.5,.5),cameras:[camera()]}).cameras.length,0);
  const all=checkCctvTarget({target:spot(.5,.5),floor:square,walls:[{kind:'wall',points:[]}],cameras:[camera()]});
  assert.match(all.issue,/walls could not be checked/);
+});
+
+test('CCTV mount check uses camera forward depth and keeps vertical framing independent',()=>{
+  const r=checkCctvTarget({floor:square,target:spot(.9,.6),cameras:[camera({
+    x:.1,coverage:{enabled:true,angle:90,reachM:10}
+  })]}).cameras[0];
+  assert.equal(r.status,'in-view');
+  assert.equal(r.depthM,8);
+  assert(r.distanceM>r.depthM);
+  const setup={depthM:r.depthM,mountHeightM:4,targetHeightM:1.6,verticalFovDeg:20};
+  const level=checkCctvFraming({...setup,tiltDownDeg:0});
+  assert(Math.abs(level.aimDownDeg-16.699244)<.00001);
+  assert.equal(level.status,'below');
+  assert.equal(checkCctvFraming({...setup,tiltDownDeg:20}).status,'within');
+  assert.equal(checkCctvFraming({...setup,tiltDownDeg:50}).status,'above');
+  assert.equal(checkCctvFraming({...setup,tiltDownDeg:-90}).status,'behind lens');
+  assert.equal(checkCctvFraming({...setup,tiltDownDeg:NaN}).status,'aim-only');
+  assert.equal(checkCctvFraming({...setup,verticalFovDeg:180,tiltDownDeg:20}).status,'aim-only');
+  assert.equal(checkCctvFraming({...setup,targetHeightM:NaN}),null);
+  assert.equal(checkCctvFraming({...setup,depthM:0}),null);
+  assert.equal(checkCctvFraming({...setup,depthM:-1}),null);
+  assert.equal(checkCctvFraming({...setup,targetHeightM:0}).status,'aim-only');
+  const boundary=checkCctvFraming({...setup,tiltDownDeg:level.aimDownDeg+10});
+  assert.equal(boundary.status,'within');
+  const upper=checkCctvFraming({...setup,targetHeightM:6,tiltDownDeg:-14});
+  assert(upper.aimDownDeg<0);assert.equal(upper.status,'within');
 });

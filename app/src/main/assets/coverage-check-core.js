@@ -160,5 +160,20 @@
     const sceneWidthM=2*distanceM*Math.tan(angle*RAD/2);
     return {sceneWidthM,pixelsPerMetre:horizontalPixels/sceneWidthM};
   }
-  return Object.freeze({checkCctv,checkCctvTarget,checkFire,estimateImageDetail});
+  // Vertical projection in camera coordinates, with a shared local floor datum.
+  // This is independent of the top-down wall/range check; it is not a 3D visibility test.
+  function checkCctvFraming({depthM,mountHeightM,targetHeightM,tiltDownDeg,verticalFovDeg}={}){
+    if(!positive(depthM)||depthM<EPS||!finite(mountHeightM)||mountHeightM<.01||mountHeightM>100||
+       !finite(targetHeightM)||targetHeightM<0||targetHeightM>100)return null;
+    const riseM=targetHeightM-mountHeightM;
+    const aimDownDeg=Math.atan2(-riseM,depthM)/RAD;
+    const hasAim=finite(tiltDownDeg)&&Math.abs(tiltDownDeg)<=90&&
+      finite(verticalFovDeg)&&verticalFovDeg>=1&&verticalFovDeg<=170;
+    if(!hasAim)return {aimDownDeg,riseM,status:'aim-only'};
+    const offset=(tiltDownDeg-aimDownDeg)*RAD;
+    const status=Math.cos(offset)<=EPS?'behind lens':
+      Math.abs(offset)<=verticalFovDeg*RAD/2+EPS?'within':offset>0?'above':'below';
+    return {aimDownDeg,riseM,status};
+  }
+  return Object.freeze({checkCctv,checkCctvTarget,checkFire,estimateImageDetail,checkCctvFraming});
 });

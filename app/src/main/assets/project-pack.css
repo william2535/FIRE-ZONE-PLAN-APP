@@ -47,3 +47,7 @@
 .zsTargetPick .app{padding-bottom:calc(80px + env(safe-area-inset-bottom))}
 .zsTargetPick .app :is(#topBar,#floorBar,#backgroundBar,.tools,#surveyTools,.side,.zoomDock,.selectionBar){display:none!important}
 .zsTargetPick #zsPackDrawBar{bottom:max(8px,env(safe-area-inset-bottom))}
+
+.zsPackTiltFields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 8px}
+.zsPackTiltSketch svg{display:block;width:100%;max-width:280px;background:#142822;border-radius:7px}
+.zsPackTiltSketch small{display:block;margin-top:5px;color:#c7dbd2}

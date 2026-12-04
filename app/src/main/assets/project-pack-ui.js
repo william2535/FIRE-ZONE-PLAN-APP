@@ -483,6 +483,66 @@ function startTarget(){
  $('zsPackDrawHint').textContent='Tap the doorway, gate or other target on the plan.';
  $('zsPackCancelArea').focus({preventScroll:true});draw();
 }
+function mountTiltControls(details,depthM,fmt){
+ if(!Number.isFinite(depthM)||depthM<=1e-9)return;
+ add(details,'h3','Mounting height & tilt');
+ const fields=add(details,'div',undefined,'zsPackTiltFields');
+ const numberField=(label,min,max)=>{
+  const input=field(fields,label,'',{type:'number',min:String(min)});
+  input.max=String(max);return input;
+ };
+ const mount=numberField('Camera height (m)',.01,100);
+ const target=numberField('Target height (m)',0,100);
+ const tilt=numberField('Downward tilt (°)',-90,90);
+ const fov=numberField('Vertical view angle (°)',1,170);
+ add(details,'p','Measure both heights from the same level. Use a negative tilt for an upward aim.','zsPackNote');
+ const out=add(details,'p','','zsPackNote');
+ out.setAttribute('aria-live','polite');out.dataset.targetFraming='';
+ const sketch=add(details,'div',undefined,'zsPackTiltSketch');
+ const diagram=(riseM,framed)=>{
+  const length=1.08*Math.hypot(depthM,riseM), radians=Math.PI/180;
+  const edge=angle=>[length*Math.cos(angle*radians),length*Math.sin(angle*radians)];
+  const edges=framed?[edge(tilt.valueAsNumber-fov.valueAsNumber/2),edge(tilt.valueAsNumber+fov.valueAsNumber/2)]:[];
+  const points=[[0,0],[depthM,-riseM],...edges];
+  const minX=Math.min(...points.map(p=>p[0])),minY=Math.min(...points.map(p=>p[1]));
+  const w=Math.max(...points.map(p=>p[0]))-minX,h=Math.max(...points.map(p=>p[1]))-minY;
+  const scale=Math.min(216/w,h>0?52/h:Infinity);
+  const xy=([x,y])=>[(120+(x-minX-w/2)*scale).toFixed(2),(36+(y-minY-h/2)*scale).toFixed(2)];
+  const [x1,y1]=xy(points[0]),[x2,y2]=xy(points[1]);
+  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+  svg.setAttribute('viewBox','0 0 240 72');svg.setAttribute('aria-hidden','true');
+  const shape=(tag,attrs)=>{
+   const e=document.createElementNS(svg.namespaceURI,tag);
+   for(const [key,value] of Object.entries(attrs))e.setAttribute(key,value);svg.append(e);
+  };
+  for(const edge of edges){
+   const [x2,y2]=xy(edge);shape('line',{x1,y1,x2,y2,stroke:'#79d7a4'});
+  }
+  shape('line',{x1,y1,x2,y2,stroke:'#fae4a8','stroke-dasharray':'3 3'});
+  shape('circle',{cx:x1,cy:y1,r:3,fill:'#e7f5ee'});shape('circle',{cx:x2,cy:y2,r:4,fill:'#fae4a8'});
+  return svg;
+ };
+ const refresh=()=>{
+  const result=Coverage.checkCctvFraming({depthM,mountHeightM:mount.valueAsNumber,targetHeightM:target.valueAsNumber,
+   tiltDownDeg:tilt.valueAsNumber,verticalFovDeg:fov.valueAsNumber});
+  let message='Enter the camera and target heights for an aiming estimate.';
+  if((mount.value&& !mount.validity.valid)||(target.value&&!target.validity.valid))message='Check both heights. Camera height must be above zero; target height can be zero.';
+  if(result){
+   const aim=Math.abs(result.aimDownDeg)<.05?'Level aim to target.':
+    'Aim to target: '+fmt(Math.abs(result.aimDownDeg))+'° '+(result.aimDownDeg>0?'down.':'up.');
+   const outcome={within:'Inside the vertical view.','above':'Target is above the vertical view.','below':'Target is below the vertical view.','behind lens':'Target is not in front of the tilted lens.'};
+   message=aim+' '+(outcome[result.status]||'Enter a valid tilt and vertical view angle to check framing.');
+  }
+  if(out.textContent!==message)out.textContent=message;
+  sketch.replaceChildren();
+  if(result){
+   sketch.append(diagram(result.riseM,result.status!=='aim-only'));
+   add(sketch,'small','Side view along the camera direction. Vertical estimate only.');
+  }
+ };
+ for(const input of [mount,target,tilt,fov])input.addEventListener('input',refresh);
+ refresh();
+}
 const targetStatus={
  'in-view':'In planned view','wall-blocked':'Blocked by a traced wall','out-of-angle':'Outside the viewing angle',
  'out-of-range':'Beyond the drawn range','at-camera':'Point is at the camera','off':'Coverage is off',
@@ -515,17 +575,18 @@ function showTarget(q){
   if(r.status!=='in-view')return;
   const cacheKey=JSON.stringify([state.activeFloor,c.id]);
   const details=add(card,'details');
-  const summary=add(details,'summary','Estimate image detail');
+  const summary=add(details,'summary','Camera details');
   const input=field(details,'Recording width (pixels)',widths.get(cacheKey)||'',{type:'number',min:'1',step:'1'});input.max='32768';
   const out=add(details,'p','', 'zsPackNote');out.setAttribute('aria-live','polite');
   const update=()=>{
    const estimate=Coverage.estimateImageDetail({horizontalPixels:Number(input.value),angle:r.angle,distanceM:r.depthM});
    out.textContent=estimate?'Approx. '+fmt(estimate.pixelsPerMetre)+' px/m at the target depth.':
     input.value?'Enter a valid recording width. The target must be at least 0.1 m ahead.':'Enter the horizontal pixel width of the recording stream.';
-   summary.textContent=estimate?'Approx. '+fmt(estimate.pixelsPerMetre)+' px/m · Edit recording width':'Estimate image detail';
+   summary.textContent=estimate?'Approx. '+fmt(estimate.pixelsPerMetre)+' px/m · Camera details':'Camera details';
    if(input.value)widths.set(cacheKey,input.value);else widths.delete(cacheKey);
   };
   input.oninput=update;update();
+  mountTiltControls(details,r.depthM,fmt);
  });
 }
 function startArea(){
